@@ -1,0 +1,55 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const buttons = {open_full:"btnOpen",open_pedestrian:"btnPedestrian",close:"btnClose"};
+let csrf="", busy=false, current=null, previous=null, timer, polling=false, generation=0;
+function disable(){Object.values(buttons).forEach(id=>$(id).disabled=true);}
+function draw(s, latency) {
+  current=s; const state=s.state, mode=s.gate_mode;
+  $("statusBadge").textContent=state.toUpperCase();
+  $("statusBadge").dataset.state=state;
+  const valid=["closed","open","opening","closing"].includes(state);
+  const angle=state==="open"||state==="opening"?85:0;
+  const left=mode==="pedestrian"?0:angle;
+  if(previous===null&&state!=="opening"&&state!=="closing") {
+    $("hingeLeft").classList.add("no-transition");$("hingeRight").classList.add("no-transition");
+  }
+  $("hingeLeft").style.transform="rotateY("+left+"deg)";
+  $("hingeRight").style.transform="rotateY("+(-angle)+"deg)";
+  $("hingeLeft").getBoundingClientRect();
+  $("hingeLeft").classList.remove("no-transition");$("hingeRight").classList.remove("no-transition");
+  const color=state==="open"?"#ef4444":state==="opening"||state==="closing"?"#d97706":"#2e4a3f";
+  $("gateLeft").style.color=color;$("gateRight").style.color=color;
+  $("lastOpenedLabel").textContent=s.last_opened? "Opened "+new Date(s.last_opened*1000).toLocaleString():"";
+  $("connDot").dataset.online=String(valid);$("connText").textContent="Simulator · "+latency+" ms";
+  disable();
+  if(valid&&!busy&&!s.cooldown){$("btnOpen").disabled=state!=="closed";$("btnPedestrian").disabled=state!=="closed";$("btnClose").disabled=state!=="open";}
+  previous=state;
+}
+async function api(path, data){
+  const t=performance.now();
+  const options={cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(4500)};
+  if(data!==undefined){options.method="POST";options.headers={"Content-Type":"application/json","X-CSRF-Token":csrf};options.body=JSON.stringify(data);}
+  const r=await fetch(path,options);
+  if(r.status===401){location.replace("/");throw Error("Session expired");}
+  const j=await r.json();if(!r.ok)throw Error(j.error||"Request rejected");
+  return [j,Math.round(performance.now()-t)];
+}
+async function poll(){
+  if(busy||polling)return;
+  polling=true;const g=generation;
+  try{const [s,ms]=await api("/api/state");if(busy||g!==generation)return;csrf=s.csrf;draw(s,ms);}
+  catch(e){if(busy||g!==generation)return;current=null;previous=null;disable();$("statusBadge").textContent="UNKNOWN";$("statusBadge").dataset.state="unknown";$("connDot").dataset.online="false";$("connText").textContent="Disconnected";}
+  finally{polling=false;}
+}
+async function command(action){
+  if(busy||!current||$(buttons[action]).disabled)return;
+  busy=true;generation++;disable();$("feedback").textContent="";
+  try{const [challenge]=await api("/api/challenge",{action});const [result]=await api("/api/command",{action,challenge:challenge.challenge});$("feedback").textContent="Simulated command accepted";draw(result,0);}
+  catch(e){$("feedback").textContent=e.message;current=null;}
+  finally{busy=false;await poll();}
+}
+Object.entries(buttons).forEach(([action,id])=>$(id).addEventListener("click",()=>command(action)));
+$("logout").addEventListener("click",async()=>{try{await api("/api/logout",{});location.replace("/");}catch(e){$("feedback").textContent=e.message;}});
+window.addEventListener("pagehide",()=>{disable();clearInterval(timer);});
+window.addEventListener("pageshow",()=>{clearInterval(timer);poll();timer=setInterval(poll,1000);});
+if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});

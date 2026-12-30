@@ -1,11 +1,26 @@
 services:
-  php:
-    image: php:8.4-apache
-    container_name: gateapp
-    restart: unless-stopped
-
+  gateapp-test:
+    build: .
+    container_name: gateapp-test
+    restart: "no"
     ports:
-      - "80:80"
-
+      - "192.168.8.8:8095:80"
+    environment:
+      GATE_MODE: simulation
+      GATE_HOST: gate-test.jdemak.com
+      GATE_TRUSTED_PROXY: 192.168.8.24
+      GATE_HASH_FILE: /run/secrets/gate_password_hash
     volumes:
-      - /opt/gateapp:/var/www/html
+      - gate_test_data:/data
+      - /opt/gateapp-test/gate_password_hash:/run/secrets/gate_password_hash:ro
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    pids_limit: 64
+    mem_limit: 256m
+volumes:
+  gate_test_data:

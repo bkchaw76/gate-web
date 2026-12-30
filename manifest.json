@@ -1,7 +1,7 @@
 {
-  "name": "Driveway Gate",
-  "short_name": "Gate",
-  "description": "Driveway gate control panel",
+  "name": "Driveway Gate Test",
+  "short_name": "Gate Test",
+  "description": "Gate Web simulation only",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",

@@ -1,0 +1,25 @@
+const assert=require('node:assert/strict');
+const vm=require('node:vm');
+const fs=require('node:fs');
+const ids=['btnOpen','btnPedestrian','btnClose','btnStop','statusBadge','hingeLeft','hingeRight','gateLeft','gateRight','lastOpenedLabel','connDot','connText','feedback','logout'];
+const elems=Object.fromEntries(ids.map(id=>[id,{disabled:true,style:{},dataset:{},classList:{add(){},remove(){}},getBoundingClientRect(){},addEventListener(){}}]));
+let state={state:'closed',gate_mode:'full',cooldown:false,csrf:'test',simulation:true}, requests=[], error=false;
+const context=vm.createContext({document:{getElementById:id=>elems[id]},window:{addEventListener(){}},navigator:{},location:{replace(){}},performance,AbortSignal,setInterval,clearInterval,console,
+  fetch:async(path,options)=>{requests.push([path,options]);if(error)throw new Error('offline');let data=options.body?JSON.parse(options.body):null;
+    if(path==='/api/challenge')return {ok:true,json:async()=>({challenge:'test-challenge'})};
+    if(path==='/api/command'){state={...state,state:data.action==='close'?'closing':'opening',gate_mode:data.action==='open_pedestrian'?'pedestrian':data.action==='open_full'?'full':state.gate_mode};}
+    return {ok:true,json:async()=>state};}});
+vm.runInContext(fs.readFileSync('static/gate.js','utf8'),context);
+const run=(s)=>vm.runInContext(s,context);
+(async()=>{
+ await run('poll()');assert.equal(elems.btnOpen.disabled,false);assert.equal(elems.btnClose.disabled,true);
+ await run('command("open_full")');assert.equal(elems.statusBadge.textContent,'OPENING');assert.equal(elems.hingeLeft.style.transform,'rotateY(85deg)');assert.equal(elems.hingeRight.style.transform,'rotateY(-85deg)');assert.equal(elems.btnOpen.disabled,true);
+ assert.equal(requests.find(x=>x[0]==='/api/command')[1].headers['X-CSRF-Token'],'test');
+ state={...state,state:'open'};await run('poll()');assert.equal(elems.btnClose.disabled,false);
+ await run('command("close")');assert.equal(elems.statusBadge.textContent,'CLOSING');
+ state={...state,state:'closed'};await run('poll()');
+ await run('command("open_pedestrian")');assert.equal(elems.hingeLeft.style.transform,'rotateY(0deg)');assert.equal(elems.hingeRight.style.transform,'rotateY(-85deg)');
+ error=true;await run('poll()');assert.equal(elems.statusBadge.textContent,'UNKNOWN');assert.ok(['btnOpen','btnPedestrian','btnClose'].every(id=>elems[id].disabled));
+ assert.ok(requests.every(([path])=>path.startsWith('/api/')));
+ console.log('Frontend state, explicit actions, CSRF, animation transforms, offline rejection: PASS');
+})().catch(e=>{console.error(e);process.exitCode=1;});

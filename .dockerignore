@@ -1,0 +1,9 @@
+*
+!gate_server.py
+!ha_adapter.py
+!static/
+!static/**
+!sw.js
+!manifest.json
+!icon-*.png
+!icon-*.svg
