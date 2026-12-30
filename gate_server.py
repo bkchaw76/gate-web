@@ -1,4 +1,4 @@
-"""Gate Web 0.2.1: isolated simulation server; no live actuation path."""
+"""Gate Web 0.2.2: isolated simulation server; no live actuation path."""
 import argparse
 import contextlib
 import hashlib
@@ -268,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def login_page(self,error="",status=200):
         token=secrets.token_hex(32)
-        page=f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Gate Web test</title><link rel="stylesheet" href="/gate.css"><body><main class="login"><h1>Secure Gate Dashboard</h1><p>Simulation only · v0.2.1</p><p class="error">{html.escape(error)}</p><form method="post" action="/login"><input type="hidden" name="csrf" value="{token}"><input name="password" type="password" autocomplete="current-password" placeholder="Test password" aria-label="Test password" required><button>Sign in</button></form></main></body></html>'''
+        page=f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Gate Web test</title><link rel="stylesheet" href="/gate.css"><body><main class="login"><h1>Secure Gate Dashboard</h1><p>Simulation only · v0.2.2</p><p class="error">{html.escape(error)}</p><form method="post" action="/login"><input type="hidden" name="csrf" value="{token}"><input name="password" type="password" autocomplete="current-password" placeholder="Test password" aria-label="Test password" required><button>Sign in</button></form></main></body></html>'''
         self.send(status,page,"text/html; charset=utf-8",[self.setcookie(PRE,token,300)])
 
     def do_GET(self):
@@ -363,7 +363,7 @@ def main():
         print(password_hash(p))
         return
     if os.environ.get("GATE_MODE","simulation")!="simulation":
-        raise SystemExit("v0.2.1 is simulation-only")
+        raise SystemExit("v0.2.2 is simulation-only")
     if os.environ.get("HA_TOKEN") or os.environ.get("HA_TOKEN_FILE"):
         raise SystemExit("Live credentials are forbidden in this build")
     os.umask(0o077)
