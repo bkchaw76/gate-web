@@ -1,0 +1,11 @@
+services:
+  php:
+    image: php:8.4-apache
+    container_name: gateapp
+    restart: unless-stopped
+
+    ports:
+      - "80:80"
+
+    volumes:
+      - /opt/gateapp:/var/www/html
