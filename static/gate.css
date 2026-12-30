@@ -26,3 +26,21 @@
  body:has(#statusBadge) > .max-w-xs { gap:8px; }
  body:has(#statusBadge) > .h-52 { max-width:340px; }
 }
+
+/* v0.2.3: balanced mobile layout, with natural scrolling on short screens. */
+@media (max-width:600px) {
+ body:has(#statusBadge) { justify-content:space-evenly; gap:8px; }
+ body:has(#statusBadge) > .h-52 { width:94%; max-width:400px; margin:8px 0; }
+ body:has(#statusBadge) > .max-w-xs { gap:16px; }
+ #feedback { min-height:1.4em; margin:0; }
+ .dashboard-footer { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; column-gap:18px; width:100%; }
+ .dashboard-footer #connQuality { margin:0; padding:0; }
+}
+@media (max-width:600px) and (max-height:700px) {
+ body:has(#statusBadge) { justify-content:flex-start; gap:6px; }
+ body:has(#statusBadge) > .h-52 { max-width:320px; margin:4px 0; }
+ body:has(#statusBadge) > .max-w-xs { gap:10px; }
+}
+@media (min-width:601px) {
+ .dashboard-footer { display:contents; }
+}
