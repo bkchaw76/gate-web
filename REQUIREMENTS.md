@@ -34,3 +34,12 @@ All requirements must be tracked as implemented, tested or pending for each rele
 - v0.3.0: authentication, users, roles, credentials, sessions, audit and recovery. v0.3.1: invitation and SMTP features. v0.3.2: cross-platform security validation.
 - iPhone v0.2.5 zoom tests passed per owner. Earlier closure likely intentional per owner; audit investigation deferred, not independently resolved. Android and final network verification pending.
 - Do not deploy unfinished authentication changes or enable live HA commands. Keep production untouched.
+
+## v0.3.0 implementation status
+
+- [x] Implemented and locally tested named accounts, admin-only user administration, granular permissions, guest expiry, single-use registration codes, multiple credentials, revocation, last-admin guard and console recovery.
+- [x] Implemented WebAuthn login and fresh user verification for simulated actions and access changes. Local Chromium virtual authenticator exercised registration, login, user creation, code issuance, full and pedestrian operations and logout. Policy tests use a stub verifier.
+- [x] Implemented configurable sessions, invalidation, CSRF, persistent throttling and per-account auditing. Preserved simulated motion and offline controls.
+- [ ] v0.3.1 invitation links, QR PNG, sharing, invitation management and SMTP delivery remain pending.
+- [ ] v0.3.2 real-device and installed PWA checks on iOS, Android and Windows, recovery rehearsal, private network checks and security review remain pending.
+- [ ] Deployment, HA integration and migration remain unapproved.

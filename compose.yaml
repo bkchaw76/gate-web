@@ -9,10 +9,8 @@ services:
       GATE_MODE: simulation
       GATE_HOST: gate-test.jdemak.com
       GATE_TRUSTED_PROXY: 192.168.8.24
-      GATE_HASH_FILE: /run/secrets/gate_password_hash
     volumes:
       - gate_test_data:/data
-      - /opt/gateapp-test/gate_password_hash:/run/secrets/gate_password_hash:ro
     read_only: true
     security_opt:
       - no-new-privileges:true

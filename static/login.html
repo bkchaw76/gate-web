@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
+  />
+  <meta name="csrf" content="CSRF_VALUE" /><title>Gate Web • Sign in</title>
+  <link rel="manifest" href="/manifest.json" /><link
+    rel="stylesheet"
+    href="/access.css"
+  />
+  <main class="login">
+    <h1>Secure Gate Dashboard</h1>
+    <p>Simulation only · v0.3.0</p>
+    <button id="signin">Sign in with a passkey</button>
+    <details>
+      <summary>Register a passkey</summary>
+      <label
+        >One-time code<input
+          id="code"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+      /></label>
+      <button id="register">Create passkey</button>
+    </details>
+    <p role="status" id="notice"></p>
+  </main>
+  <script src="/access.js" defer></script>
+</html>

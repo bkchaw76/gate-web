@@ -11,6 +11,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt
       - name: Python regression tests
         run: |
           python3 -m compileall -q gate_server.py
@@ -19,6 +23,8 @@ jobs:
       - name: JavaScript syntax
         run: |
           node --check static/gate.js
+          node --check static/access.js
+          node tests/frontend.cjs
           node --check sw.js
       - name: Compose validation
         run: docker compose config --quiet

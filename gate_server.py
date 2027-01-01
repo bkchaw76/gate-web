@@ -1,9 +1,11 @@
-"""Gate Web 0.2.5: isolated simulation server; no live actuation path."""
+"""Gate Web 0.3.0: isolated simulation server; no live actuation path."""
+
 import argparse
 import contextlib
 import hashlib
 import hmac
-import html
+import base64
+
 import json
 import os
 import re
@@ -14,37 +16,20 @@ import threading
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
+import accounts
+from passkeys import Passkeys
+
+HOST = "gate-test.jdemak.com"
 ROOT = Path(__file__).resolve().parent
 ACTIONS = {"open_full", "open_pedestrian", "close"}
 COOKIE = "__Host-gate_session"
 PRE = "__Host-gate_login"
-IDLE, MAX_AGE = 300, 1800
 TOKEN = re.compile(r"^[a-f0-9]{64}$")
 
 
 def digest(s):
     return hashlib.sha256(s.encode()).hexdigest()
-
-
-def password_hash(password):
-    salt = secrets.token_bytes(16)
-    return "scrypt:" + salt.hex() + ":" + hashlib.scrypt(
-        password.encode(), salt=salt, n=32768, r=8, p=1, maxmem=64*1024*1024).hex()
-
-
-def valid_hash(encoded):
-    return bool(re.fullmatch(r"scrypt:[a-f0-9]{32}:[a-f0-9]{128}", encoded))
-
-
-def verify_password(password, encoded):
-    if not valid_hash(encoded) or not isinstance(password, str) or len(password.encode()) > 1024:
-        return False
-    _, salt, expected = encoded.split(":")
-    result = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt),
-                            n=32768, r=8, p=1, maxmem=64*1024*1024)
-    return hmac.compare_digest(result.hex(), expected)
 
 
 class GateError(Exception):
@@ -55,21 +40,31 @@ class GateError(Exception):
 class Store:
     def __init__(self, path, clock=time.time):
         self.path, self.clock = path, clock
+        self.keys = Passkeys(HOST)
         with self.tx() as db:
             db.executescript("""
-            CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, csrf TEXT NOT NULL, created REAL, active REAL);
-            CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY, session TEXT, action TEXT, expires REAL);
-            CREATE TABLE IF NOT EXISTS attempts(at REAL);
-            CREATE TABLE IF NOT EXISTS mutations(session TEXT, at REAL);
+            DROP TABLE IF EXISTS sessions;
+            DROP TABLE IF EXISTS challenges;
+            CREATE TABLE IF NOT EXISTS limits(bucket TEXT, at REAL);
+            CREATE TABLE IF NOT EXISTS policy(id INTEGER PRIMARY KEY, idle INTEGER, lifetime INTEGER);
+            INSERT OR IGNORE INTO policy VALUES(1,300,1800);
+            CREATE TABLE IF NOT EXISTS codes(hash TEXT PRIMARY KEY, uid TEXT UNIQUE, issuer TEXT, expires REAL);
+            CREATE TABLE IF NOT EXISTS proofs(binding TEXT PRIMARY KEY, challenge TEXT, op TEXT, payload TEXT, expires REAL);
             CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at REAL, event TEXT, result TEXT, actor TEXT);
             CREATE TABLE IF NOT EXISTS gate(id INTEGER PRIMARY KEY CHECK(id=1), state TEXT, mode TEXT, until REAL, last_opened REAL, last_command REAL);
             INSERT OR IGNORE INTO gate VALUES(1,'closed','full',0,NULL,0);
             """)
+            accounts.initialize(db)
+            if "permissions" not in {
+                r[1] for r in db.execute("pragma table_info(accounts)")
+            }:
+                db.execute("ALTER TABLE accounts ADD COLUMN permissions TEXT")
 
     @contextlib.contextmanager
     def tx(self):
         db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
         try:
             db.execute("BEGIN IMMEDIATE")
             yield db
@@ -85,293 +80,664 @@ class Store:
             db.close()
 
     def audit(self, db, event, result, actor="anonymous"):
-        db.execute("INSERT INTO audit(at,event,result,actor) VALUES(?,?,?,?)",
-                   (self.clock(), event, result, actor))
+        db.execute(
+            "INSERT INTO audit(at,event,result,actor) VALUES(?,?,?,?)",
+            (self.clock(), event, result, actor),
+        )
         db.execute("DELETE FROM audit WHERE id <= (SELECT max(id)-10000 FROM audit)")
-
-    def login(self, password, encoded):
-        with self.tx() as db:
-            now = self.clock()
-            db.execute("DELETE FROM attempts WHERE at <= ?", (now-60,))
-            db.execute("DELETE FROM sessions WHERE created <= ? OR active <= ?", (now-MAX_AGE, now-IDLE))
-            db.execute("DELETE FROM challenges WHERE expires <= ?", (now,))
-            if db.execute("SELECT count(*) FROM attempts").fetchone()[0] >= 5:
-                self.audit(db, "login", "rate_limited")
-                raise GateError(429, "Too many login attempts. Try again in one minute.")
-            db.execute("INSERT INTO attempts VALUES(?)", (now,))
-            if not verify_password(password, encoded):
-                self.audit(db, "login", "denied")
-                raise GateError(401, "Invalid credentials")
-            raw, csrf = secrets.token_hex(32), secrets.token_hex(32)
-            db.execute("INSERT INTO sessions VALUES(?,?,?,?)", (digest(raw),csrf,now,now))
-            self.audit(db, "login", "accepted", digest(raw)[:12])
-            return raw
-
-    def session(self, db, raw, touch=False):
-        if not TOKEN.fullmatch(raw or ""):
-            raise GateError(401, "Authentication required")
-        sid = digest(raw)
-        row = db.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
-        now = self.clock()
-        if not row or now-row["created"] >= MAX_AGE or now-row["active"] >= IDLE:
-            db.execute("DELETE FROM sessions WHERE id=?", (sid,))
-            raise GateError(401, "Session expired")
-        if touch:
-            db.execute("UPDATE sessions SET active=? WHERE id=?", (now,sid))
-        return row
 
     def state(self, db):
         now = self.clock()
         g = db.execute("SELECT * FROM gate WHERE id=1").fetchone()
-        if g["state"] in ("opening","closing") and now >= g["until"]:
+        if g["state"] in ("opening", "closing") and now >= g["until"]:
             state = "open" if g["state"] == "opening" else "closed"
-            db.execute("UPDATE gate SET state=?, last_opened=? WHERE id=1",
-                       (state, g["until"] if state=="open" else g["last_opened"]))
+            db.execute(
+                "UPDATE gate SET state=?, last_opened=? WHERE id=1",
+                (state, g["until"] if state == "open" else g["last_opened"]),
+            )
             g = db.execute("SELECT * FROM gate WHERE id=1").fetchone()
-        return {"state":g["state"], "gate_mode":g["mode"], "last_opened":g["last_opened"],
-                "cooldown":now-g["last_command"]<3, "simulation":True}
+        return {
+            "state": g["state"],
+            "gate_mode": g["mode"],
+            "last_opened": g["last_opened"],
+            "cooldown": now - g["last_command"] < 3,
+            "simulation": True,
+        }
 
     def check_action(self, db, action, state, actor):
-        if not isinstance(action,str) or action not in ACTIONS:
+        if not isinstance(action, str) or action not in ACTIONS:
             self.audit(db, "command", "invalid_action", actor)
             raise GateError(400, "Invalid action")
-        if state["cooldown"] or state["state"] not in ("open","closed") or (
-            (action=="close") != (state["state"]=="open")):
+        if (
+            state["cooldown"]
+            or state["state"] not in ("open", "closed")
+            or ((action == "close") != (state["state"] == "open"))
+        ):
             self.audit(db, action, "state_or_cooldown_denied", actor)
             raise GateError(409, "Gate state or cooldown prevents this action")
 
-    def mutate(self, raw, csrf, route, data):
+    def invalidate(self, db, uid):
+        accounts.invalidate_sessions(db, uid)
+        db.execute("DELETE FROM codes WHERE uid=? OR issuer=?", (uid, uid))
+
+    def code_target(self, db, hashed):
+        row = db.execute(
+            "SELECT uid,issuer FROM codes WHERE hash=? AND expires>?",
+            (hashed, self.clock()),
+        ).fetchone()
+        if not row or (
+            row["issuer"] != "console"
+            and not accounts.active_account(db, row["issuer"], self.clock())
+        ):
+            return None
+        return accounts.active_account(db, row["uid"], self.clock())
+
+    def issue(self, db, uid, issuer):
+        code = secrets.token_urlsafe(24)
+        db.execute(
+            "INSERT OR REPLACE INTO codes VALUES(?,?,?,?)",
+            (digest(code), uid, issuer, self.clock() + 600),
+        )
+        return {"code": code}
+
+    def console(self, name, recover=False):
         with self.tx() as db:
-            row = self.session(db,raw)
-            sid, actor = row["id"], row["id"][:12]
-            if not isinstance(csrf,str) or not hmac.compare_digest(row["csrf"],csrf):
-                self.audit(db, "mutation", "csrf_denied", actor)
-                raise GateError(403,"CSRF validation failed")
-            if route != "/api/logout":
-                now=self.clock()
-                db.execute("DELETE FROM mutations WHERE at<=?",(now-60,))
-                if db.execute("SELECT count(*) FROM mutations WHERE session=?",(sid,)).fetchone()[0]>=30:
-                    self.audit(db,"mutation","rate_limited",actor)
-                    raise GateError(429,"Too many requests")
-                db.execute("INSERT INTO mutations VALUES(?,?)",(sid,now))
+            admin = db.execute(
+                "SELECT * FROM accounts WHERE name=? AND role='admin' AND enabled=1 AND expires IS NULL",
+                (name,),
+            ).fetchone()
+            if recover:
+                if not admin:
+                    raise ValueError("Select an enabled permanent administrator")
+                uid = admin["id"]
+                self.invalidate(db, uid)
+                db.execute(
+                    "UPDATE account_credentials SET revoked=? WHERE account_id=? AND revoked IS NULL",
+                    (self.clock(), uid),
+                )
+            elif not db.execute("SELECT 1 FROM accounts").fetchone():
+                uid = accounts.create_account(db, name, "admin")
+            else:
+                raise ValueError("Already initialized. Use recovery if necessary.")
+            self.audit(db, "recover" if recover else "bootstrap", uid, "console")
+            return self.issue(db, uid, "console")["code"]
+
+    def session(self, db, raw):
+        row = db.execute(
+            """SELECT s.* FROM account_sessions s JOIN account_credentials k ON k.id=s.credential_id
+            AND k.account_id=s.account_id JOIN policy p ON p.id=1 WHERE s.id=? AND k.revoked IS NULL
+            AND s.active+p.idle>? AND s.created+p.lifetime>?""",
+            (digest(raw), self.clock(), self.clock()),
+        ).fetchone()
+        a = (
+            accounts.active_account(db, row["account_id"], self.clock())
+            if row
+            else None
+        )
+        if not a or a["revision"] != row["revision"]:
+            raise GateError(401, "Session expired")
+        return a
+
+    def snapshot(self, raw, manage=False):
+        with self.tx() as db:
+            a = self.session(db, raw)
+            result = dict(
+                self.state(db),
+                csrf=digest("csrf:" + raw),
+                name=a["name"],
+                role=a["role"],
+                uid=a["id"],
+                allowed=[x for x in sorted(ACTIONS) if accounts.permits(a, x)],
+            )
+            if manage:
+                admin = a["role"] == "admin"
+                result["users"] = []
+                for u in db.execute(
+                    "SELECT * FROM accounts WHERE ? OR id=? ORDER BY name",
+                    (admin, a["id"]),
+                ):
+                    keys = [
+                        dict(k)
+                        for k in db.execute(
+                            "SELECT hex(id) AS key,created FROM account_credentials WHERE account_id=? AND revoked IS NULL",
+                            (u["id"],),
+                        )
+                    ]
+                    result["users"].append(
+                        dict(
+                            u,
+                            keys=keys,
+                            allowed=[
+                                x for x in sorted(ACTIONS) if accounts.permits(u, x)
+                            ],
+                        )
+                    )
+                if admin:
+                    result["policy"] = dict(
+                        db.execute("SELECT * FROM policy").fetchone()
+                    )
+                    result["audit"] = [
+                        dict(r)
+                        for r in db.execute(
+                            "SELECT * FROM audit ORDER BY id DESC LIMIT 100"
+                        )
+                    ]
+            return result
+
+    def begin(self, db, binding, a, data):
+        op = data.get("op")
+        challenge = secrets.token_bytes(32)
+        if not a and op == "register":
+            hashed = digest(data["code"])
+            target = self.code_target(db, hashed)
+            if not target:
+                raise GateError(403, "Invalid or expired code")
+            data = {"hash": hashed}
+            opts = self.keys.registration_options(
+                target["id"], target["name"], challenge, self.ids(db, target["id"])
+            )
+        else:
+            if a:
+                if op in ACTIONS:
+                    if not accounts.permits(a, op):
+                        raise GateError(403, "Permission denied")
+                    self.check_action(db, op, self.state(db), a["id"])
+                elif op not in ("issue", "revoke", "create", "edit", "policy") or (
+                    a["role"] != "admin"
+                    and (op not in ("issue", "revoke") or data.get("uid") != a["id"])
+                ):
+                    raise GateError(403, "Forbidden")
+            elif op != "login":
+                raise GateError(401, "Sign in first")
+            opts = self.keys.authentication_options(
+                challenge, self.ids(db, a["id"]) if a else ()
+            )
+        db.execute(
+            "INSERT OR REPLACE INTO proofs VALUES(?,?,?,?,?)",
+            (
+                binding,
+                challenge.hex(),
+                op,
+                json.dumps(data, allow_nan=False),
+                self.clock() + (30 if op in ACTIONS else 60),
+            ),
+        )
+        return {"options": json.loads(opts)}
+
+    def ids(self, db, uid):
+        return [
+            r[0]
+            for r in db.execute(
+                "SELECT id FROM account_credentials WHERE account_id=? AND revoked IS NULL",
+                (uid,),
+            )
+        ]
+
+    def finish(self, db, a, proof, cred):
+        op = proof["op"]
+        data = json.loads(proof["payload"])
+        challenge = bytes.fromhex(proof["challenge"])
+
+        def decode(s):
+            return base64.urlsafe_b64decode(s + "===")
+
+        try:
+            client = json.loads(decode(cred["response"]["clientDataJSON"]))
+            if client.get("crossOrigin") or cred["id"] != cred["rawId"]:
+                raise ValueError()
+            kid = decode(cred["rawId"])
+            if op == "register":
+                u = self.code_target(db, data["hash"])
+                if not u:
+                    raise ValueError()
+                reg = self.keys.verify_registration(cred, challenge)
+                if reg.credential_id != kid:
+                    raise ValueError()
+            else:
+                key = db.execute(
+                    "SELECT * FROM account_credentials WHERE id=? AND revoked IS NULL",
+                    (kid,),
+                ).fetchone()
+                u = accounts.active_account(db, key["account_id"], self.clock())
+                handle = cred["response"].get("userHandle")
+                if (
+                    not u
+                    or (a and a["id"] != u["id"])
+                    or (
+                        (handle is not None or not a)
+                        and decode(handle) != bytes.fromhex(u["id"])
+                    )
+                ):
+                    raise ValueError()
+                verified = self.keys.verify_authentication(
+                    cred, challenge, key["public_key"], key["sign_count"]
+                )
+                if verified.credential_id != kid:
+                    raise ValueError()
+        except Exception:
+            raise GateError(403, "Passkey verification failed") from None
+        uid = u["id"]
+        now = self.clock()
+        if now >= proof["expires"]:
+            raise GateError(403, "Challenge expired")
+        if op == "register":
+            db.execute(
+                "INSERT INTO account_credentials VALUES(?,?,?,?,?,NULL)",
+                (kid, uid, reg.credential_public_key, reg.sign_count, now),
+            )
+            db.execute("DELETE FROM codes WHERE uid=?", (uid,))
+            self.audit(db, op, "accepted", uid)
+            return {}
+        db.execute(
+            "UPDATE account_credentials SET sign_count=? WHERE id=?",
+            (verified.new_sign_count, kid),
+        )
+        if op == "login":
+            raw = secrets.token_hex(32)
+            db.execute(
+                "INSERT INTO account_sessions VALUES(?,?,?,?,?,?)",
+                (digest(raw), uid, kid, u["revision"], now, now),
+            )
+            self.audit(db, op, "accepted", uid)
+            return {"_session": raw}
+        if op in ACTIONS:
+            if not accounts.permits(u, op):
+                raise GateError(403, "Permission denied")
+            state = self.state(db)
+            self.check_action(db, op, state, uid)
+            mode = (
+                state["gate_mode"]
+                if op == "close"
+                else ("full" if op == "open_full" else "pedestrian")
+            )
+            db.execute(
+                "UPDATE gate SET state=?,mode=?,until=?,last_command=? WHERE id=1",
+                ("closing" if op == "close" else "opening", mode, now + 6, now),
+            )
+            db.execute(
+                "DELETE FROM proofs WHERE op IN ('open_full','open_pedestrian','close')"
+            )
+            self.audit(db, op, "simulated_accepted", uid)
+            return dict(
+                self.state(db), allowed=[x for x in ACTIONS if accounts.permits(u, x)]
+            )
+        return self.manage(db, u, op, data)
+
+    def manage(self, db, a, op, d):
+        uid = d.get("uid")
+        actor = a["id"]
+        if a["role"] != "admin" and (uid != actor or op not in ("issue", "revoke")):
+            raise GateError(403, "Forbidden")
+        result = {}
+        if op == "policy":
+            idle, life = d["idle"], d["lifetime"]
+            if not (type(idle) == type(life) == int and 60 <= idle <= life <= 86400):
+                raise GateError(400, "Use 60–86400 seconds, idle ≤ lifetime")
+            db.execute("UPDATE policy SET idle=?,lifetime=?", (idle, life))
+            db.execute("DELETE FROM account_sessions")
+            uid = "all"
+        elif op in ("create", "edit"):
+            role, expires, allowed = d["role"], d.get("expires"), d["allowed"]
+            if (
+                role not in accounts.ROLES
+                or not isinstance(allowed, list)
+                or not set(allowed) <= ACTIONS
+                or type(d["enabled"]) != bool
+            ):
+                raise ValueError()
+            if expires is not None and (
+                type(expires) not in (float, int)
+                or not self.clock() < expires < 253402300800
+            ):
+                raise GateError(400, "Choose a future expiry")
+            if role == "guest" and expires is None:
+                raise GateError(400, "Guests require an expiry")
+            if op == "create":
+                uid = accounts.create_account(
+                    db, d["name"], role, expires, now=self.clock()
+                )
+            elif not db.execute("SELECT 1 FROM accounts WHERE id=?", (uid,)).fetchone():
+                raise ValueError()
+            db.execute(
+                "UPDATE accounts SET role=?,expires=?,permissions=?,enabled=? WHERE id=?",
+                (role, expires, ",".join(sorted(set(allowed))), d["enabled"], uid),
+            )
+            self.invalidate(db, uid)
+        elif op == "issue":
+            if not accounts.active_account(db, uid, self.clock()):
+                raise GateError(400, "Account disabled or expired")
+            result = self.issue(db, uid, actor)
+        elif op == "revoke":
+            if not db.execute(
+                "UPDATE account_credentials SET revoked=? WHERE account_id=? AND hex(id)=? AND revoked IS NULL",
+                (self.clock(), uid, d["key"]),
+            ).rowcount:
+                raise ValueError()
+            self.invalidate(db, uid)
+        else:
+            raise ValueError()
+        if not db.execute(
+            """SELECT 1 FROM accounts a JOIN account_credentials k ON k.account_id=a.id
+            WHERE a.enabled=1 AND a.role='admin' AND a.expires IS NULL AND k.revoked IS NULL"""
+        ).fetchone():
+            raise GateError(409, "Keep a permanent administrator with a passkey")
+        self.audit(db, op, "accepted " + uid, actor)
+        return result
+
+    def request(self, raw, pre, csrf, route, data):
+        with self.tx() as db:
+            now = self.clock()
+            public = route.startswith("/auth/")
+            a = None if public else self.session(db, raw)
+            actor = "anonymous" if public else a["id"]
+            binding = ("pre:" + digest(pre)) if public else digest(raw)
+            if not TOKEN.fullmatch(csrf) or not hmac.compare_digest(
+                csrf, pre if public else digest("csrf:" + raw)
+            ):
+                self.audit(db, "csrf", "denied", actor)
+                raise GateError(403, "Reload the page and try again")
             if route == "/api/logout":
-                db.execute("DELETE FROM sessions WHERE id=?", (sid,))
-                db.execute("DELETE FROM challenges WHERE session=?", (sid,))
-                self.audit(db,"logout","accepted",actor)
-                return {"ok":True}
-            action = data.get("action")
-            if route == "/api/challenge":
-                self.check_action(db,action,self.state(db),actor)
-                now=self.clock()
-                db.execute("DELETE FROM challenges WHERE session=? OR expires<=?",(sid,now))
-                token=secrets.token_hex(32)
-                db.execute("INSERT INTO challenges VALUES(?,?,?,?)",(digest(token),sid,action,now+30))
-                return {"challenge":token}
-            if route != "/api/command":
-                raise GateError(404,"Not found")
-            token=data.get("challenge")
-            if not isinstance(token,str) or not TOKEN.fullmatch(token):
-                self.audit(db,"command","challenge_denied",actor)
-                raise GateError(403,"Invalid challenge")
-            key=digest(token)
-            challenge=db.execute("SELECT * FROM challenges WHERE id=? AND session=?",(key,sid)).fetchone()
-            if challenge:
-                db.execute("DELETE FROM challenges WHERE id=?",(key,))
-            if not challenge or challenge["expires"]<=self.clock() or challenge["action"]!=action:
-                self.audit(db,"command","challenge_denied",actor)
-                raise GateError(403,"Invalid or expired challenge")
-            state=self.state(db)
-            self.check_action(db,action,state,actor)
-            now=self.clock()
-            mode=state["gate_mode"] if action=="close" else ("full" if action=="open_full" else "pedestrian")
-            db.execute("UPDATE gate SET state=?, mode=?, until=?, last_command=? WHERE id=1",
-                       ("closing" if action=="close" else "opening",mode,now+6,now))
-            db.execute("DELETE FROM challenges")
-            db.execute("UPDATE sessions SET active=? WHERE id=?",(now,sid))
-            self.audit(db,action,"simulated_accepted",actor)
-            return self.state(db)
+                db.execute("DELETE FROM account_sessions WHERE id=?", (binding,))
+                db.execute("DELETE FROM proofs WHERE binding=?", (binding,))
+                self.audit(db, "logout", "accepted", actor)
+                return {}
+            db.execute("DELETE FROM limits WHERE at<=?", (now - 60,))
+            db.execute(
+                "DELETE FROM account_sessions WHERE created<=? OR active<=(SELECT ?-idle FROM policy) OR created<=(SELECT ?-lifetime FROM policy)",
+                (now - 86400, now, now),
+            )
+            db.execute("DELETE FROM proofs WHERE expires<=?", (now,))
+            db.execute("DELETE FROM codes WHERE expires<=?", (now,))
+            if db.execute(
+                "SELECT count(*) FROM limits WHERE bucket=?", (actor,)
+            ).fetchone()[0] >= (30 if public else 60):
+                self.audit(db, "rate", "denied", actor)
+                raise GateError(429, "Wait one minute")
+            db.execute("INSERT INTO limits VALUES(?,?)", (actor, now))
+            proof = None
+            if route.endswith("/finish"):
+                proof = db.execute(
+                    "SELECT * FROM proofs WHERE binding=?", (binding,)
+                ).fetchone()
+                db.execute("DELETE FROM proofs WHERE binding=?", (binding,))
+            db.execute("SAVEPOINT operation")
+            event = "verification"
+            try:
+                if route.endswith("/begin"):
+                    if isinstance(data.get("op"), str) and data["op"] in ACTIONS:
+                        event = data["op"]
+                    return self.begin(db, binding, a, data)
+                if not proof:
+                    raise GateError(403, "Missing or expired verification")
+                event = proof["op"]
+                result = self.finish(db, a, proof, data["credential"])
+                if a:
+                    db.execute(
+                        "UPDATE account_sessions SET active=? WHERE id=?",
+                        (now, binding),
+                    )
+                elif "_session" in result:
+                    db.execute(
+                        "DELETE FROM account_sessions WHERE id=?", (digest(raw),)
+                    )
+                return result
+            except (
+                GateError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+                OverflowError,
+                sqlite3.IntegrityError,
+                sqlite3.ProgrammingError,
+            ) as err:
+                db.execute("ROLLBACK TO operation")
+                self.audit(db, event, "denied", actor)
+                if isinstance(err, GateError):
+                    raise
+                raise GateError(400, "Invalid request or duplicate entry") from None
 
-    def snapshot(self, raw):
-        with self.tx() as db:
-            row=self.session(db,raw)
-            return dict(self.state(db),csrf=row["csrf"])
+
+STATIC = {
+    "/gate.css": ("static/gate.css", "text/css"),
+    "/gate.js": ("static/gate.js", "text/javascript"),
+    "/sw.js": ("sw.js", "text/javascript"),
+    "/manifest.json": ("manifest.json", "application/manifest+json"),
+}
+for size in (192, 512):
+    for ext, mime in (("png", "image/png"), ("svg", "image/svg+xml")):
+        STATIC[f"/icon-{size}.{ext}"] = (f"icon-{size}.{ext}", mime)
 
 
-STATIC = {"/gate.css":("static/gate.css","text/css"),"/gate.js":("static/gate.js","text/javascript"),
-          "/sw.js":("sw.js","text/javascript"),"/manifest.json":("manifest.json","application/manifest+json")}
-for size in (192,512):
-    for ext,mime in (("png","image/png"),("svg","image/svg+xml")):
-        STATIC[f"/icon-{size}.{ext}"]=(f"icon-{size}.{ext}",mime)
+STATIC["/access.js"] = ("static/access.js", "text/javascript")
+STATIC["/access.css"] = ("static/access.css", "text/css")
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version="GateWeb"
-    sys_version=""
+    server_version = "GateWeb"
+    sys_version = ""
+
     def setup(self):
         super().setup()
         self.connection.settimeout(8)
 
-    def log_message(self,*args):
+    def log_message(self, *args):
         pass  # Do not log request paths, cookies or secrets.
 
-    def send(self,status,body,mime="application/json",cookies=()):
-        if isinstance(body,dict): body=json.dumps(body,separators=(",",":")).encode()
-        if isinstance(body,str): body=body.encode()
+    def send(self, status, body, mime="application/json", cookies=()):
+        if isinstance(body, dict):
+            body = json.dumps(body, separators=(",", ":")).encode()
+        if isinstance(body, str):
+            body = body.encode()
         self.send_response(status)
-        self.send_header("Content-Type",mime)
-        self.send_header("Content-Length",str(len(body)))
-        self.send_header("Cache-Control","no-store")
-        self.send_header("X-Content-Type-Options","nosniff")
-        self.send_header("X-Frame-Options","DENY")
-        self.send_header("Referrer-Policy","same-origin")
-        self.send_header("Strict-Transport-Security","max-age=31536000")
-        self.send_header("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-        for c in cookies: self.send_header("Set-Cookie",c)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("Strict-Transport-Security", "max-age=31536000")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        )
+        for c in cookies:
+            self.send_header("Set-Cookie", c)
         self.end_headers()
         self.wfile.write(body)
 
-    def cookie(self,name):
+    def cookie(self, name):
         try:
-            c=SimpleCookie(self.headers.get("Cookie",""))
+            c = SimpleCookie(self.headers.get("Cookie", ""))
             return c[name].value if name in c else ""
         except Exception:
             return ""
 
-    def setcookie(self,name,value,age=None):
-        return f"{name}={value}; Path=/; Secure; HttpOnly; SameSite=Strict"+("" if age is None else f"; Max-Age={age}")
+    def setcookie(self, name, value, age=None):
+        return f"{name}={value}; Path=/; Secure; HttpOnly; SameSite=Strict" + (
+            "" if age is None else f"; Max-Age={age}"
+        )
 
     def boundary(self):
-        if (self.client_address[0] not in self.server.proxies
-                or self.headers.get_all("Host")!=[self.server.host]
-                or self.headers.get_all("X-Forwarded-Proto")!=["https"]):
-            raise GateError(403,"Proxy access required")
-        if self.command=="POST" and self.headers.get_all("Origin")!=["https://"+self.server.host]:
-            raise GateError(403,"Origin validation failed")
+        if (
+            self.client_address[0] not in self.server.proxies
+            or self.headers.get_all("Host") != [self.server.host]
+            or self.headers.get_all("X-Forwarded-Proto") != ["https"]
+        ):
+            raise GateError(403, "Proxy access required")
+        if self.command == "POST" and self.headers.get_all("Origin") != [
+            "https://" + self.server.host
+        ]:
+            raise GateError(403, "Origin validation failed")
 
-    def body(self,ctype):
-        if self.headers.get("Transfer-Encoding") or self.headers.get_content_type()!=ctype:
-            raise GateError(415,"Unsupported request")
-        lengths=self.headers.get_all("Content-Length") or []
-        if len(lengths)!=1 or not re.fullmatch(r"[0-9]{1,5}",lengths[0]) or int(lengths[0])>4096:
-            raise GateError(400,"Invalid request length")
-        raw=self.rfile.read(int(lengths[0]))
+    def body(self):
+        ctype = "application/json"
+        if (
+            self.headers.get("Transfer-Encoding")
+            or self.headers.get_content_type() != ctype
+        ):
+            raise GateError(415, "Unsupported request")
+        lengths = self.headers.get_all("Content-Length") or []
+        if (
+            len(lengths) != 1
+            or not re.fullmatch(r"[0-9]{1,5}", lengths[0])
+            or int(lengths[0]) > 65536
+        ):
+            raise GateError(400, "Invalid request length")
+        raw = self.rfile.read(int(lengths[0]))
         try:
-            if ctype=="application/json":
-                result=json.loads(raw)
-                if not isinstance(result,dict): raise ValueError()
-                return result
-            result=parse_qs(raw.decode(),strict_parsing=True,max_num_fields=4)
-            if any(len(v)!=1 for v in result.values()): raise ValueError()
-            return {k:v[0] for k,v in result.items()}
-        except (ValueError,UnicodeError):
-            raise GateError(400,"Invalid request body")
+            result = json.loads(raw)
+            if not isinstance(result, dict):
+                raise ValueError()
+            return result
+        except (ValueError, UnicodeError, RecursionError):
+            raise GateError(400, "Invalid request body")
 
-    def login_page(self,error="",status=200):
-        token=secrets.token_hex(32)
-        page=f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"><title>Gate Web test</title><link rel="stylesheet" href="/gate.css"><body><main class="login"><h1>Secure Gate Dashboard</h1><p>Simulation only · v0.2.5</p><p class="error">{html.escape(error)}</p><form method="post" action="/login"><input type="hidden" name="csrf" value="{token}"><input name="password" type="password" autocomplete="current-password" placeholder="Test password" aria-label="Test password" required><button>Sign in</button></form></main></body></html>'''
-        self.send(status,page,"text/html; charset=utf-8",[self.setcookie(PRE,token,300)])
+    def login_page(self):
+        token = self.cookie(PRE)
+        if not TOKEN.fullmatch(token):
+            token = secrets.token_hex(32)
+        page = (ROOT / "static/login.html").read_text().replace("CSRF_VALUE", token)
+        self.send(
+            200, page, "text/html; charset=utf-8", [self.setcookie(PRE, token, 600)]
+        )
 
     def do_GET(self):
         self.handle_request()
+
     def do_POST(self):
         self.handle_request()
 
     def handle_request(self):
         try:
             self.boundary()
-            route=self.path
-            raw=self.cookie(COOKIE)
-            if self.command=="GET":
+            route = self.path
+            raw = self.cookie(COOKIE)
+            if self.command == "GET":
                 if route in STATIC:
-                    path,mime=STATIC[route]
-                    self.send(200,(ROOT/path).read_bytes(),mime)
-                elif route=="/":
-                    try: self.server.store.snapshot(raw)
-                    except GateError: return self.login_page()
-                    self.send(200,(ROOT/"static/dashboard.html").read_bytes(),"text/html; charset=utf-8")
-                elif route=="/api/state":
-                    self.send(200,self.server.store.snapshot(raw))
-                else: raise GateError(404,"Not found")
-            elif route=="/login":
-                data=self.body("application/x-www-form-urlencoded")
-                pre=self.cookie(PRE)
-                if not TOKEN.fullmatch(pre) or not hmac.compare_digest(pre,data.get("csrf","")):
-                    raise GateError(403,"Login CSRF validation failed")
-                try: session=self.server.store.login(data.get("password",""),self.server.encoded)
-                except GateError as e: return self.login_page(e.message,e.status)
-                # Invalidate any previously authenticated session rather than reusing it.
-                if TOKEN.fullmatch(raw):
-                    with self.server.store.tx() as db:
-                        db.execute("DELETE FROM sessions WHERE id=?",(digest(raw),))
-                        db.execute("DELETE FROM challenges WHERE session=?",(digest(raw),))
-                self.send_response(303)
-                self.send_header("Location","/")
-                self.send_header("Cache-Control","no-store")
-                self.send_header("Set-Cookie",self.setcookie(COOKIE,session))
-                self.send_header("Set-Cookie",self.setcookie(PRE,"",0))
-                self.send_header("Content-Length","0")
-                self.end_headers()
-            elif route in ("/api/challenge","/api/command","/api/logout"):
-                data=self.body("application/json")
-                result=self.server.store.mutate(raw,self.headers.get("X-CSRF-Token"),route,data)
-                self.send(200,result,cookies=[self.setcookie(COOKIE,"",0)] if route=="/api/logout" else [])
-            else: raise GateError(404,"Not found")
+                    path, mime = STATIC[route]
+                    self.send(200, (ROOT / path).read_bytes(), mime)
+                elif route == "/":
+                    try:
+                        self.server.store.snapshot(raw)
+                    except GateError:
+                        return self.login_page()
+                    self.send(
+                        200,
+                        (ROOT / "static/dashboard.html").read_bytes(),
+                        "text/html; charset=utf-8",
+                    )
+                elif route == "/account":
+                    try:
+                        self.server.store.snapshot(raw)
+                    except GateError:
+                        return self.login_page()
+                    self.send(
+                        200,
+                        (ROOT / "static/account.html").read_bytes(),
+                        "text/html; charset=utf-8",
+                    )
+                elif route == "/api/account":
+                    self.send(200, self.server.store.snapshot(raw, True))
+                elif route == "/api/state":
+                    self.send(200, self.server.store.snapshot(raw))
+                else:
+                    raise GateError(404, "Not found")
+            elif route in (
+                "/auth/begin",
+                "/auth/finish",
+                "/api/begin",
+                "/api/finish",
+                "/api/logout",
+            ):
+                data = self.body()
+                result = self.server.store.request(
+                    raw,
+                    self.cookie(PRE),
+                    self.headers.get("X-CSRF-Token", ""),
+                    route,
+                    data,
+                )
+                cookies = []
+                if "_session" in result:
+                    cookies = [
+                        self.setcookie(COOKIE, result.pop("_session")),
+                        self.setcookie(PRE, "", 0),
+                    ]
+                if route == "/api/logout":
+                    cookies = [self.setcookie(COOKIE, "", 0)]
+                self.send(200, result, cookies=cookies)
+            else:
+                raise GateError(404, "Not found")
         except GateError as e:
-            if self.command=="POST" and self.path=="/login" and e.message!="Proxy access required":
-                return self.login_page(e.message,e.status)
-            self.send(e.status,{"error":e.message})
-        except (BrokenPipeError,ConnectionResetError,TimeoutError):
+            self.send(e.status, {"error": e.message})
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
         except Exception:
-            self.send(503,{"error":"Service unavailable"})
+            self.send(503, {"error": "Service unavailable"})
 
 
 class BoundedServer(ThreadingHTTPServer):
-    daemon_threads=True
-    def __init__(self,*args,**kwargs):
-        self.slots=threading.BoundedSemaphore(12)
-        super().__init__(*args,**kwargs)
-    def process_request(self,request,address):
+    daemon_threads = True
+
+    def __init__(self, *args, **kwargs):
+        self.slots = threading.BoundedSemaphore(12)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, address):
         if not self.slots.acquire(blocking=False):
             self.shutdown_request(request)
             return
         try:
-            super().process_request(request,address)
+            super().process_request(request, address)
         except BaseException:
             self.slots.release()
             raise
-    def process_request_thread(self,request,address):
-        try: super().process_request_thread(request,address)
-        finally: self.slots.release()
 
-def make_server(address,store,encoded,host,proxies):
-    if not valid_hash(encoded): raise ValueError("Invalid test password hash")
-    server=BoundedServer(address,Handler)
-    server.store,server.encoded,server.host,server.proxies=store,encoded,host,set(proxies)
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self.slots.release()
+
+
+def make_server(address, store, host, proxies):
+    server = BoundedServer(address, Handler)
+    server.store, server.host, server.proxies = store, host, set(proxies)
     return server
 
 
 def main():
-    import getpass
-    parser=argparse.ArgumentParser()
-    parser.add_argument("--hash-password",action="store_true")
-    args=parser.parse_args()
-    if args.hash_password:
-        p=getpass.getpass("New test password: ")
-        if len(p)<16: raise SystemExit("Use at least 16 characters")
-        if p!=getpass.getpass("Repeat: "): raise SystemExit("Passwords differ")
-        print(password_hash(p))
-        return
-    if os.environ.get("GATE_MODE","simulation")!="simulation":
-        raise SystemExit("v0.2.5 is simulation-only")
-    if os.environ.get("HA_TOKEN") or os.environ.get("HA_TOKEN_FILE"):
-        raise SystemExit("Live credentials are forbidden in this build")
+    parser = argparse.ArgumentParser()
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--bootstrap", metavar="NAME")
+    group.add_argument("--recover", metavar="NAME")
+    args = parser.parse_args()
+    if (
+        os.environ.get("GATE_MODE", "simulation") != "simulation"
+        or os.environ.get("HA_TOKEN")
+        or os.environ.get("HA_TOKEN_FILE")
+        or os.environ.get("GATE_HOST", HOST) != HOST
+    ):
+        raise SystemExit("Simulation host only. Live credentials forbidden.")
     os.umask(0o077)
-    encoded=Path(os.environ.get("GATE_HASH_FILE","/run/secrets/gate_password_hash")).read_text().strip()
-    proxy=os.environ.get("GATE_TRUSTED_PROXY","192.168.8.24")
-    host=os.environ.get("GATE_HOST","gate-test.jdemak.com")
-    if host!="gate-test.jdemak.com": raise SystemExit("Test hostname only")
-    make_server(("0.0.0.0",80),Store("/data/gate.sqlite3"),encoded,host,[proxy]).serve_forever()
+    store = Store("/data/gate.sqlite3")
+    if args.bootstrap or args.recover:
+        import sys
 
-if __name__=="__main__":
+        if not sys.stdout.isatty():
+            raise SystemExit("Interactive console required")
+        print(
+            store.console((args.bootstrap or args.recover).strip(), bool(args.recover))
+        )
+        return
+    make_server(
+        ("0.0.0.0", 80),
+        store,
+        HOST,
+        [os.environ.get("GATE_TRUSTED_PROXY", "192.168.8.24")],
+    ).serve_forever()
+
+
+if __name__ == "__main__":
     main()

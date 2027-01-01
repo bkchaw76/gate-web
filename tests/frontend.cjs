@@ -1,20 +1,20 @@
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const fs=require('node:fs');
-const ids=['btnOpen','btnPedestrian','btnClose','btnStop','statusBadge','hingeLeft','hingeRight','gateLeft','gateRight','lastOpenedLabel','connDot','connText','feedback','logout'];
+const ids=['profile','btnOpen','btnPedestrian','btnClose','btnStop','statusBadge','hingeLeft','hingeRight','gateLeft','gateRight','lastOpenedLabel','connDot','connText','feedback','logout'];
 const elems=Object.fromEntries(ids.map(id=>[id,{disabled:true,style:{},dataset:{},classList:{add(){},remove(){}},getBoundingClientRect(){},addEventListener(){}}]));
-let state={state:'closed',gate_mode:'full',cooldown:false,csrf:'test',simulation:true}, requests=[], error=false;
-const context=vm.createContext({document:{getElementById:id=>elems[id]},window:{addEventListener(){}},navigator:{},location:{replace(){}},performance,AbortSignal,setInterval,clearInterval,console,
+let state={allowed:['open_full','open_pedestrian','close'],state:'closed',gate_mode:'full',cooldown:false,csrf:'test',simulation:true}, requests=[], error=false;
+const context=vm.createContext({document:{body:{classList:{add(){},remove(){},contains(){return false}}},getElementById:id=>elems[id]},window:{addEventListener(){}},navigator:{},location:{replace(){}},performance,AbortSignal,setInterval,clearInterval,console,
   fetch:async(path,options)=>{requests.push([path,options]);if(error)throw new Error('offline');let data=options.body?JSON.parse(options.body):null;
-    if(path==='/api/challenge')return {ok:true,json:async()=>({challenge:'test-challenge'})};
-    if(path==='/api/command'){state={...state,state:data.action==='close'?'closing':'opening',gate_mode:data.action==='open_pedestrian'?'pedestrian':data.action==='open_full'?'full':state.gate_mode};}
+    if(path==='/api/finish'){state={...state,state:data.action==='close'?'closing':'opening',gate_mode:data.action==='open_pedestrian'?'pedestrian':data.action==='open_full'?'full':state.gate_mode};}
     return {ok:true,json:async()=>state};}});
+context.verifyAccess=async(data,csrf)=>context.fetch('/api/finish',{headers:{'X-CSRF-Token':csrf},body:JSON.stringify({action:data.op})}).then(r=>r.json());
 vm.runInContext(fs.readFileSync('static/gate.js','utf8'),context);
 const run=(s)=>vm.runInContext(s,context);
 (async()=>{
  await run('poll()');assert.equal(elems.btnOpen.disabled,false);assert.equal(elems.btnClose.disabled,true);
  await run('command("open_full")');assert.equal(elems.statusBadge.textContent,'OPENING');assert.equal(elems.hingeLeft.style.transform,'rotateY(85deg)');assert.equal(elems.hingeRight.style.transform,'rotateY(-85deg)');assert.equal(elems.btnOpen.disabled,true);
- assert.equal(requests.find(x=>x[0]==='/api/command')[1].headers['X-CSRF-Token'],'test');
+ assert.equal(requests.find(x=>x[0]==='/api/finish')[1].headers['X-CSRF-Token'],'test');
  state={...state,state:'open'};await run('poll()');assert.equal(elems.btnClose.disabled,false);
  await run('command("close")');assert.equal(elems.statusBadge.textContent,'CLOSING');
  state={...state,state:'closed'};await run('poll()');

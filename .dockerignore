@@ -7,3 +7,7 @@
 !manifest.json
 !icon-*.png
 !icon-*.svg
+
+!accounts.py
+!passkeys.py
+!requirements.txt
