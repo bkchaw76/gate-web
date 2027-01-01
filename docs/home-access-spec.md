@@ -1,6 +1,6 @@
 # Home Access integration — approved design
 
-Baseline: Gate Web v0.3.9. This document specifies future implementation; it does not enable any door operation.
+Baseline v0.3.9. The development branch implements simulation only. Live integration remains pending.
 
 ## Navigation and layout
 - Gate-only accounts go directly to the existing gate dashboard.

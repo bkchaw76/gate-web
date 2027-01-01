@@ -112,7 +112,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 page.goto(f"https://{server.host}/")
                 assert page.locator(".login").evaluate("""card=>{
                     const b=card.getBoundingClientRect(),s=document.querySelector('#signin').getBoundingClientRect();
-                    return Math.abs(b.x+b.width/2-innerWidth/2)<2 && Math.abs(b.y+b.height/2-innerHeight/2)<2 && Math.abs(s.x+s.width/2-innerWidth/2)<2 && s.width>b.width*.77;
+                    return Math.abs(b.x+b.width/2-innerWidth/2)<2 && Math.abs(b.y+b.height/2-innerHeight/2+Math.min(50,innerHeight*.05))<2 && Math.abs(s.x+s.width/2-innerWidth/2)<2 && s.width>b.width*.77;
                 }""")
                 if name == "android":
                     assert not page.locator(".place").is_visible()
@@ -196,6 +196,9 @@ with tempfile.TemporaryDirectory() as tmp:
                 page.get_by_text("Add user", exact=True).click()
                 page.get_by_label("Name", exact=True).fill("Resident " + name)
                 page.get_by_role("radio", name="Resident").check()
+                page.get_by_label("Allow front door unlock").check()
+                page.get_by_label("Full gate opening").check()
+                page.get_by_label("Gate closing").check()
                 page.get_by_role("button", name="Create account").click()
                 page.get_by_text("Resident " + name + " · resident", exact=True).click()
                 page.get_by_text("Generate registration link and QR").click()
@@ -229,6 +232,18 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert page.locator("#signin,#code").count() == 0
                 page.get_by_text("Welcome, Resident " + name, exact=True).wait_for()
                 page.locator("#register").click()
+                page.locator("#unlock:enabled").wait_for()
+                assert not page.locator("#btnOpen").is_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                page.locator("#unlock").click()
+                page.locator("#doorState", has_text="Confirming").wait_for()
+                clock[0] += 3
+                page.locator("#doorState", has_text="Unlocked").wait_for()
+                clock[0] += 5
+                page.locator("#unlock:enabled").wait_for()
+                page.get_by_text("Control gate").click()
+                page.locator(".gate-heading a").first.click()
+                page.get_by_text("Control gate").click()
                 page.locator("#btnOpen:enabled").wait_for()
                 assert page.locator("#profile").inner_text() == "Resident " + name
                 dev.send("WebAuthn.setUserVerified", {**auth, "isUserVerified": False})

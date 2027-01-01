@@ -21,7 +21,33 @@
 </head>
 <body class="bg-[#F7F9FC] text-[#1E293B] font-sans antialiased select-none flex flex-col items-center justify-between min-h-screen py-12 px-6">
 
+    <!--landing-->
+    <section id="landing" aria-label="Home Access">
+      <header><div><h1>Home Access</h1>Welcome, <strong id="welcome"></strong></div>
+        <a href="#home" aria-label="Account access">⚙︎</a>
+      </header>
+      <div class="devices">
+        <!--both-->
+        <div class="device">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 28V5h4v23H2zm24 0V5h4v23h-4zM6 11Q16 2 26 11v14H6zm10-4v18M11 9v16M21 9v16"/></svg>
+          <div><b id="homeGate"><!--gate:name--></b><span id="gateSummary">Checking…</span></div>
+          <a href="#controls">Control gate</a>
+        </div>
+        <!--/both-->
+        <!--door-->
+        <div class="device">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 28h26M7 28V4h18v24M19 17h2"/></svg>
+          <div><b>Front Door</b><span id="doorState" role="status">Checking…</span></div>
+          <button id="unlock" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5M8 11V9a4 4 0 0 1 8 0v2M7 11h10v7H7z"/></svg> Unlock</button>
+        </div>
+        <!--/door-->
+      </div>
+      <small>Simulation only · v0.4.0-dev.2</small>
+    </section>
+    <!--/landing-->
+    <!--gate-->
     <div class="text-center mt-4 gate-heading">
+        <!--both--><a href="#dashboard">← Home Access</a><!--/both-->
         <h1 id="gateName" class="text-2xl font-bold tracking-tight"><!--gate:name--></h1>
         <p id="gateLocation"><!--gate:location--></p>
         <p class="text-sm text-[#94A3B8] mt-1"><a href="#home" id="profile">Account</a> · SIMULATION</p>
@@ -114,6 +140,7 @@
         </div>
     </div>
 
+    <!--/gate-->
     <p id="feedback" role="status" aria-live="polite"></p>
     <footer class="dashboard-footer">
     <button id="logout" class="logout">Sign out</button>

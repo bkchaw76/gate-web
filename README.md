@@ -1,6 +1,6 @@
-# Gate Web v0.4.0-dev.1
+# Gate Web v0.4.0-dev.2
 
-Development baseline: identical runtime functionality to v0.3.9 except version labels. Home Access is not yet implemented. Simulation only.
+Home Access simulator. In Account access → User management, enable Allow front door unlock for an individual user. Sign in again after permission changes. Gate-only users keep the original dashboard. Every simulated unlock requires its own passkey. Use Front door simulation to select an outcome or reset unknown status. LAN and WireGuard restrictions depend on the trusted proxy ACL described below.
 
 **Private simulator only.** This branch has no live actuation path. Keep the existing production container, its files and Home Assistant credentials separate. No deployment is authorized by this commit.
 
@@ -22,7 +22,7 @@ Tap your name on the dashboard to manage access. Add a second passkey on a separ
 
 ## Accounts and recovery
 
-Administrators can create users, edit permissions, disable access, issue codes, revoke passkeys, view the latest 100 audit entries and configure session lengths in seconds. Account names are unique. Residents and administrators default to all actions in the form. Guests default to pedestrian access and require a future expiry. Review all three checkboxes before saving. Users can manage their own passkeys. Administrator verification defaults to Always verify. See the v0.3.3 exceptions below. Each simulated gate action follows the individual user setting. A role or permission change, disabling access or revoking a key signs that user out everywhere. Changing session policy signs everyone out.
+Administrators can create users, edit permissions, disable access, issue codes, revoke passkeys, view the latest 100 audit entries and configure session lengths in seconds. Account names are unique. Residents and administrators default to all three gate actions in the form. Guests default to pedestrian access and require a future expiry. Review gate permissions and the separate Front Door checkbox before saving. Users can manage their own passkeys. Administrator verification defaults to Always verify. See the v0.3.3 exceptions below. Each simulated gate action follows the individual user setting. A role or permission change, disabling access or revoking a key signs that user out everywhere. Changing session policy signs everyone out.
 
 If locked out, use the same private Dockhand console with the exact name of an enabled permanent administrator. **Recovery immediately revokes all of that administrator's credentials, sessions and outstanding codes**, even if the new code expires. Repeat recovery for a fresh code if needed. Protect Docker and console access accordingly.
 

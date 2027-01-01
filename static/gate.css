@@ -54,3 +54,34 @@ html, body, button, button *, input, svg, svg * { touch-action: pan-x pan-y; }
 #profile {display:inline-block;max-width:45vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;color:inherit;text-decoration:underline}
 .gate-heading {max-width:min(100%,32rem);overflow-wrap:anywhere}
 #gateLocation {font-size:.91rem;line-height:1.3;margin:.3rem 0;color:#48615b}
+
+/* Keep the original gate layout and the shared session footer. */
+body:has(#landing):not(.show-gate) {
+  justify-content:center;
+  padding: max(24px,env(safe-area-inset-top)) 16px calc(80px + env(safe-area-inset-bottom));
+}
+body:has(#landing):not(.show-gate) > div, body.show-gate #landing {display:none}
+#landing {width:min(100%,480px);color:#19382f;text-align:left}
+#landing header {display:flex;justify-content:space-between;align-items:center;margin:0 4px 24px;overflow-wrap:anywhere}
+#landing h1 {font-size:clamp(26px,7vw,34px);letter-spacing:-.04em;margin:0 0 4px}
+#landing header a {font-size:30px;min-width:44px;text-align:center}
+#landing a,.gate-heading a {color:#195745;text-decoration:none}
+.devices {background:white;border:1px solid #dce6e2;border-radius:23px;padding:0 5%;box-shadow:0 10px 30px #163e3210}
+.devices:not(:has(.device))::before {content:"No devices assigned";display:block;padding:24px 0}
+.device {display:flex;align-items:center;gap:12px;padding:26px 0}
+.device + .device {border-top:1px solid #e1e8e5}
+.device div {flex:1;overflow-wrap:anywhere}
+.device span {display:block;font-size:14px;color:#516b65;margin-top:5px;text-transform:capitalize}
+.device svg {width:32px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.device :is(a,button) {display:flex;align-items:center;justify-content:center;gap:6px;border:1px solid #216552;border-radius:14px;min-height:46px;width:114px;font:600 14px system-ui}
+.device button {background:#195745;color:white}
+.device button svg {width:18px}
+.device button:disabled {opacity:.45}
+.device :is(a,button:enabled):active {background:#316dc1!important;color:white!important}
+#landing small {display:block;text-align:center;margin-top:20px;color:#587069}
+body:has(#landing):not(.show-gate) .dashboard-footer {
+  position:fixed;inset:auto 0 0;display:flex;align-items:center;justify-content:space-between;
+  width:min(100%,520px);margin:auto;background:#f7f9fc;padding:12px 20px max(14px,env(safe-area-inset-bottom));
+}
+body:has(#landing) #connQuality {margin:0}
+@media(max-width:350px){.device>svg{display:none}}

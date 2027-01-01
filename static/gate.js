@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const buttons = {
+const buttons = !$("btnOpen") ? {} : {
   open_full: "btnOpen",
   open_pedestrian: "btnPedestrian",
   close: "btnClose",
@@ -16,7 +16,8 @@ let csrf = "",
   suspendedAt = null,
   generation = 0,
   needsRefresh = true;
-function disable() {
+function disable(includeDoor = true) {
+  if (includeDoor && $("unlock")) $("unlock").disabled = true;
   Object.values(buttons).forEach((id) => ($(id).disabled = true));
 }
 function disconnected() {
@@ -26,16 +27,20 @@ function disconnected() {
   previous = null;
   csrf = "";
   disable();
+  if ($("doorState")) $("doorState").textContent = "Unknown";
+  if ($("gateSummary")) $("gateSummary").textContent = "Unknown";
+  if ($("statusBadge")) {
   $("statusBadge").textContent = "UNKNOWN";
   $("statusBadge").dataset.state = "unknown";
+  $("lastOpenedLabel").textContent = "Gate position unverified";
+  }
   $("connDot").dataset.online = "false";
   $("connText").textContent = "Disconnected";
-  $("lastOpenedLabel").textContent = "Gate position unverified";
   $("feedback").textContent = "Connection lost — controls disabled";
   document.body.classList.add("gate-unverified");
 }
 function draw(s, latency) {
-  if (!["closed", "open", "opening", "closing"].includes(s.state)) {
+  if ($("btnOpen") && !["closed", "open", "opening", "closing"].includes(s.state)) {
     disconnected();
     return;
   }
@@ -45,6 +50,25 @@ function draw(s, latency) {
   current = s;
   verifiedAt = Date.now();
   needsRefresh = false;
+  if ($("landing")) {
+    $("welcome").textContent = s.name;
+    if ($("gateSummary")) {
+      $("homeGate").textContent = s.gate?.name || $("gateName").textContent;
+      $("gateSummary").textContent = s.state;
+    }
+    if ($("unlock") && s.door) {
+      const door = s.door;
+      $("doorState").textContent = door.message === "timeout" ? "Confirmation timed out"
+        : door.message === "failure" ? "Locked · Unlock failed"
+        : ({locked:"Locked", pending:"Confirming…", unlocked:"Unlocked"})[door.state] || "Unavailable";
+      $("unlock").disabled = busy || door.state !== "locked";
+    }
+    if (!$("btnOpen")) {
+      $("connDot").dataset.online = "true";
+      $("connText").textContent = "Simulator · " + latency + " ms";
+      return;
+    }
+  }
   const state = s.state,
     mode = s.gate_mode;
   $("statusBadge").textContent = state.toUpperCase();
@@ -79,7 +103,7 @@ function draw(s, latency) {
     : "";
   $("connDot").dataset.online = String(valid);
   $("connText").textContent = "Simulator · " + latency + " ms";
-  disable();
+  disable(false);
   if (valid && !busy && !s.cooldown) {
     $("btnOpen").disabled = state !== "closed";
     $("btnPedestrian").disabled = state !== "closed";
@@ -151,7 +175,8 @@ window.addEventListener("gate-return", () => {
   poll();
 });
 async function command(action) {
-  if (busy || document.hidden || !current || $(buttons[action]).disabled) return;
+  const door = action === "unlock_door";
+  if (busy || document.hidden || !current || $(door ? "unlock" : buttons[action]).disabled) return;
   if (needsRefresh) { await poll(); return; }
   if (Date.now() - verifiedAt > 4500) {
     disable();
@@ -170,6 +195,7 @@ async function command(action) {
       () => g === generation,
     );
     if (g !== generation) return;
+    if (door) return;
     $("feedback").textContent = "Simulated command accepted";
     draw(result, 0);
   } catch (e) {
@@ -179,6 +205,7 @@ async function command(action) {
     await poll();
   }
 }
+$("unlock")?.addEventListener("click", () => command("unlock_door"));
 Object.entries(buttons).forEach(([action, id]) => {
   const button = $(id);
   let feedbackTimer;

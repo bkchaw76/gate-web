@@ -509,3 +509,50 @@ class SecurityRegression(unittest.TestCase):
             )
         self.run_op("gate_settings", name="Main", location="  ")
         self.assertEqual(self.store.snapshot(self.raw)["gate"]["location"], "")
+
+    def set_devices(self, gate, door):
+        self.run_op("edit", uid=self.uid, enabled=True, role="admin",
+                    allowed=["open_full"] if gate else [], verify_gate=False,
+                    allow_door=door)
+        self.deny(401, self.store.snapshot, self.raw)
+        self.raw = self.login(b"one", self.uid)
+
+    def test_device_permissions(self):
+        self.assertNotIn("door", self.store.snapshot(self.raw))
+        for gate, door in [(False, False), (False, True), (True, True), (True, False)]:
+            self.set_devices(gate, door)
+            for manage in (True, False):
+                view = self.store.snapshot(self.raw, manage)
+                self.assertEqual("door" in view, door)
+                self.assertEqual("state" in view, gate)
+            if not gate:
+                self.deny(403, self.call, "begin", dict(op="open_full"))
+            if not door:
+                self.deny(403, self.call, "begin", dict(op="unlock_door"))
+
+    def test_door_proof(self):
+        self.set_devices(False, True)
+        other = self.login(b"one", self.uid)
+        self.assertIn("options", self.call("begin", dict(op="unlock_door"), other))
+        self.assertIn("options", self.call("begin", dict(op="unlock_door")))
+        self.deny(403, self.call, "finish", dict(ticket=""))
+        self.assertTrue(self.run_op("unlock_door")["pending"])
+        self.deny(403, self.call, "finish", self.cred(b"one"))
+        self.deny(409, self.call, "begin", dict(op="unlock_door"))
+        self.now += 3
+        self.assertEqual(self.store.snapshot(self.raw)["door"]["state"], "unlocked")
+        self.deny(409, self.call, "begin", dict(op="unlock_door"))
+        self.now += 5
+        self.assertEqual(self.store.snapshot(self.raw)["door"]["state"], "locked")
+        self.deny(409, self.call, "finish", self.cred(b"one"), other)
+
+    def test_door_negative_results(self):
+        self.set_devices(True, True)
+        for outcome in ("failure", "timeout", "unavailable"):
+            self.run_op("door_test", outcome=outcome)
+            if outcome != "unavailable":
+                self.run_op("unlock_door")
+                self.now += 13
+                self.assertEqual(self.store.snapshot(self.raw)["door"]["message"], outcome)
+            if outcome != "failure":
+                self.deny(409, self.call, "begin", dict(op="unlock_door"))

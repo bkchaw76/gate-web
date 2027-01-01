@@ -57,6 +57,14 @@ class Store:
             INSERT OR IGNORE INTO gate(id,state,mode,until,last_opened,last_command) VALUES(1,'closed','full',0,NULL,0);
             """)
             accounts.initialize(db)
+            if "allow_door" not in {r[1] for r in db.execute("PRAGMA table_info(accounts)")}:
+                db.execute("ALTER TABLE accounts ADD COLUMN allow_door INTEGER NOT NULL DEFAULT 0")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS door(
+                    id INTEGER PRIMARY KEY CHECK(id=1), state TEXT, revision INTEGER,
+                    due REAL, actor TEXT, outcome TEXT, message TEXT);
+                INSERT OR IGNORE INTO door VALUES(1,'locked',0,0,NULL,'success','');
+            """)
             db.executescript("""
             CREATE TABLE IF NOT EXISTS gate_settings(id INTEGER PRIMARY KEY CHECK(id=1),name TEXT NOT NULL,location TEXT NOT NULL);
             INSERT OR IGNORE INTO gate_settings VALUES(1,'Driveway Gate','');
@@ -217,11 +225,36 @@ class Store:
             raise GateError(401, "Session expired")
         return a
 
+    def door_state(self, db):
+        # Simulator clock only. No hardware or network dispatch.
+        row = db.execute("SELECT * FROM door").fetchone()
+        now = self.clock()
+        if row["state"] == "pending" and now >= row["due"]:
+            outcome = row["outcome"]
+            state = {"success": "unlocked", "failure": "locked"}.get(outcome, "unknown")
+            db.execute("UPDATE door SET state=?,due=?,message=?",
+                       (state, row["due"] + 5, outcome))
+            self.audit(db, "door_confirmation", outcome, row["actor"])
+            row = db.execute("SELECT * FROM door").fetchone()
+        if row["state"] == "unlocked" and now >= row["due"]:
+            db.execute("UPDATE door SET state='locked',message='',revision=revision+1")
+            self.audit(db, "door", "auto-locked", "simulator")
+            row = db.execute("SELECT * FROM door").fetchone()
+        return row
+
+    def door_ready(self, db, user):
+        if not user["allow_door"]:
+            raise GateError(403, "Front door access denied")
+        row = self.door_state(db)
+        if row["state"] != "locked" or row["outcome"] == "unavailable":
+            raise GateError(409, "Door is not confirmed locked")
+        return row["revision"]
+
     def snapshot(self, raw, manage=False):
         with self.tx() as db:
             a = self.session(db, raw)
             result = dict(
-                self.state(db),
+                **(self.state(db) if any(accounts.permits(a, x) for x in ACTIONS) else {"simulation": True}),
                 gate=dict(
                     db.execute("SELECT name,location FROM gate_settings").fetchone()
                 ),
@@ -231,6 +264,10 @@ class Store:
                 uid=a["id"],
                 allowed=[x for x in sorted(ACTIONS) if accounts.permits(a, x)],
             )
+            if a["allow_door"]:
+                row = self.door_state(db)
+                result["door"] = dict(state="unknown" if row["outcome"] == "unavailable" else row["state"],
+                                      message=row["message"])
             if manage:
                 admin = a["role"] == "admin"
                 result["users"] = []
@@ -255,6 +292,7 @@ class Store:
                         )
                     )
                 if admin:
+                    result["door_test"] = db.execute("SELECT outcome FROM door").fetchone()[0]
                     result["smtp"] = invitations.settings(db)
                     result["pending"] = [
                         dict(r)
@@ -311,7 +349,10 @@ class Store:
                     if not accounts.permits(a, op):
                         raise GateError(403, "Permission denied")
                     self.check_action(db, op, self.state(db), a["id"])
+                elif op == "unlock_door":
+                    data = {"revision": self.door_ready(db, a)}
                 elif op not in (
+                    "door_test",
                     "issue",
                     "revoke",
                     "create",
@@ -343,7 +384,7 @@ class Store:
                 challenge.hex(),
                 op,
                 json.dumps(data, allow_nan=False),
-                self.clock() + (30 if op in ACTIONS else 60),
+                self.clock() + (30 if op in ACTIONS or op == "unlock_door" else 60),
             ),
         )
         if self.grace(db, binding, a, op) or (
@@ -439,6 +480,14 @@ class Store:
             }
         if op in ACTIONS:
             return self.command(db, u, op)
+        if op == "unlock_door":
+            if self.door_ready(db, u) != data["revision"]:
+                raise GateError(409, "Door status changed. Try again.")
+            db.execute("""UPDATE door SET state='pending',revision=revision+1,
+                          due=?+CASE WHEN outcome='timeout' THEN 12 ELSE 2 END,
+                          actor=?,message=''""", (now, uid))
+            self.audit(db, op, "pending", uid)
+            return {"pending": True}
         return self.manage(db, u, op, data)
 
     def command(self, db, u, op):
@@ -525,6 +574,14 @@ class Store:
             self.invalidate(db, uid)
             db.execute("DELETE FROM account_credentials WHERE account_id=?", (uid,))
             db.execute("DELETE FROM accounts WHERE id=?", (uid,))
+        elif op == "door_test":
+            outcome = d["outcome"]
+            if outcome not in ("success", "failure", "timeout", "unavailable"):
+                raise ValueError()
+            if self.door_state(db)["state"] in ("pending", "unlocked"):
+                raise GateError(409, "Wait for the door simulation to finish")
+            db.execute("UPDATE door SET outcome=?,state='locked',revision=revision+1,message=''", (outcome,))
+            uid = outcome
         elif op in ("create", "edit"):
             role, expires, allowed = d["role"], d.get("expires"), d["allowed"]
             if (
@@ -551,6 +608,10 @@ class Store:
                 "UPDATE accounts SET role=?,expires=?,permissions=?,enabled=? WHERE id=?",
                 (role, expires, ",".join(sorted(set(allowed))), d["enabled"], uid),
             )
+            if "allow_door" in d:
+                if type(d["allow_door"]) is not bool:
+                    raise ValueError()
+                db.execute("UPDATE accounts SET allow_door=? WHERE id=?", (d["allow_door"], uid))
             verify = d.get("verify_gate", False if op == "create" else None)
             if verify is not None:
                 if type(verify) is not bool:
@@ -667,7 +728,7 @@ class Store:
                         )
                     return {"name": target["name"], "role": target["role"]}
                 if route.endswith("/begin"):
-                    if isinstance(data.get("op"), str) and data["op"] in ACTIONS:
+                    if isinstance(data.get("op"), str) and data["op"] in ACTIONS | {"unlock_door"}:
                         event = data["op"]
                     return self.begin(db, binding, a, data)
                 if not proof:
@@ -687,7 +748,7 @@ class Store:
                     if "ticket" in data:
                         raise GateError(403, "Verification expired. Try again.")
                     result = self.finish(db, a, proof, data["credential"])
-                    if a and a["role"] == "admin" and event not in ACTIONS:
+                    if a and a["role"] == "admin" and event not in ACTIONS | {"unlock_door"}:
                         db.execute(
                             """INSERT OR REPLACE INTO verified_admin(session,until)
                             SELECT s.id,?+p.seconds FROM account_sessions s CROSS JOIN admin_policy p
@@ -867,10 +928,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.login_page()
                 elif route in ("/", "/account"):
                     try:
-                        self.server.store.snapshot(raw)
+                        view = self.server.store.snapshot(raw)
                     except GateError:
                         return self.login_page()
                     page = (ROOT / "static/dashboard.html").read_text()
+                    for section, include in (("gate", bool(view["allowed"])),
+                                             ("landing", "door" in view or not view["allowed"]),
+                                             ("both", "door" in view and bool(view["allowed"])),
+                                             ("door", "door" in view)):
+                        if not include:
+                            page = re.sub(f"<!--{section}-->.*?<!--/{section}-->", "", page, flags=re.S)
                     panel = (ROOT / "static/account.html").read_text()
                     self.send(
                         200,

@@ -303,6 +303,9 @@ async function verifyAccess(
         "checkbox",
         u ? u.allowed.includes(op) : op === "open_pedestrian",
       );
+    element(p, "h2", "Front Door");
+    const door = field(p, "Allow front door unlock", "checkbox", !!u?.allow_door);
+    element(p, "p", "Every unlock requires a fresh passkey verification.");
     element(p, "h2", "Security");
     const verify = field(
       p,
@@ -323,6 +326,7 @@ async function verifyAccess(
         enabled: enabled.checked,
         role,
         verify_gate: verify.checked,
+        allow_door: door.checked,
         expires: expires.value ? Date.parse(expires.value) / 1000 : null,
         allowed: Object.keys(permissions).filter((k) => permissions[k].checked),
       }),
@@ -404,6 +408,7 @@ async function verifyAccess(
       pending: "Invitation management",
       policy: "Session settings",
       gate: "Gate settings",
+      door: "Front door simulation",
       smtp: "Email / SMTP settings",
       logs: "Recent activity",
     };
@@ -427,6 +432,7 @@ async function verifyAccess(
         "me",
         "pending",
         "gate",
+        "door",
         "policy",
         "smtp",
         "logs",
@@ -503,6 +509,14 @@ async function verifyAccess(
         });
         p.lastChild.className = "danger";
       }
+    }
+    if (page === "door") {
+      const select = element(element(p, "label", "Simulated outcome"), "select");
+      for (const value of ["success", "failure", "timeout", "unavailable"]) {
+        const item = element(select, "option", value);
+        item.selected = value === data.door_test;
+      }
+      button(p, "Reset simulator and save", () => submit({op:"door_test", outcome:select.value}));
     }
     if (page === "gate") {
       const name = field(p, "Gate name", "text", data.gate.name);
@@ -654,14 +668,23 @@ async function verifyAccess(
   const panel = get("accountPanel");
   panel.addEventListener("cancel", (e) => {
     e.preventDefault();
-    location.hash = "dashboard";
+    location.hash = panel.querySelector("a").hash;
   });
   if (location.pathname === "/account")
     history.replaceState(null, "", "/" + (location.hash || "#home"));
   function render() {
+    const home = get("landing");
+    if (home && ["", "#dashboard", "#controls"].includes(location.hash)) {
+      const controls = location.hash === "#controls" && !!get("btnOpen");
+      document.body.classList.toggle("show-gate", controls);
+      const back = panel.querySelector("a");
+      back.href = controls ? "#controls" : "#dashboard";
+      back.textContent = controls ? "← Gate dashboard" : "← Home Access";
+      document.title = controls ? get("gateName").textContent : "Home Access";
+    }
     if (
       !location.hash ||
-      location.hash === "#dashboard" ||
+      location.hash === "#dashboard" || location.hash === "#controls" ||
       location.hash.startsWith("#register=")
     ) {
       seq++;
