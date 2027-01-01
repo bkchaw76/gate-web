@@ -1,0 +1,24 @@
+name: Simulator verification
+on:
+  push:
+    branches: [experimental/security-hardening]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python regression tests
+        run: |
+          python3 -m compileall -q gate_server.py
+          python3 -m unittest discover -v
+          python3 -m unittest discover -s tests -v
+      - name: JavaScript syntax
+        run: |
+          node --check static/gate.js
+          node --check sw.js
+      - name: Compose validation
+        run: docker compose config --quiet
