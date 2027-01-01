@@ -17,7 +17,7 @@ async function verifyAccess(
         ["issue", "resend", "testmail"].includes(data.op) ? 30000 : 6000,
       ),
     });
-    if (r.status === 401 && !publicFlow) location.replace("/");
+    if (r.status === 401 && !publicFlow) location.reload();
     const j = await r.json();
     if (!r.ok) throw Error(j.error || "Request rejected");
     return j;
@@ -90,14 +90,17 @@ async function verifyAccess(
       } else if (data.op === "register") {
         get("code").value = "";
         notice("Passkey created. Sign in to continue.");
-      } else if (data.op === "login") location.replace("/");
-      else
-        location.replace(
-          "/account" + (["create", "edit"].includes(data.op) ? "#users" : ""),
-        );
+      } else if (data.op === "login") {
+        history.replaceState(null, "", "/");
+        location.reload();
+      } else if (["create", "edit"].includes(data.op)) location.hash = "users";
+      else {
+        await load();
+        if (data.op === "mail") notice("Email settings saved");
+      }
     } catch (e) {
       notice(e.message);
-      scrollTo(0, 0);
+      get("accountPanel")?.scrollTo(0, 0);
     } finally {
       working = false;
     }
@@ -188,13 +191,13 @@ async function verifyAccess(
     const save = element(p, "a", "Save QR");
     save.href = url;
     save.download = file.name;
-    button(p, "Done", () => location.reload());
-    const timer = setTimeout(() => location.reload(), 600000);
+    button(p, "Done", () => render());
+    const timer = setTimeout(() => render(), 600000);
     cleanup = () => {
       clearTimeout(timer);
       URL.revokeObjectURL(url);
     };
-    scrollTo(0, 0);
+    get("accountPanel")?.scrollTo(0, 0);
   }
   function editor(p, u) {
     element(p, "h2", "Account settings");
@@ -336,7 +339,7 @@ async function verifyAccess(
     const root = get("accounts");
     root.replaceChildren();
     const r = await fetch("/api/account", { cache: "no-store" });
-    if (r.status === 401) return location.replace("/");
+    if (r.status === 401) return location.reload();
     if (!r.ok) throw Error("Account data unavailable");
     const data = await r.json();
     if (current !== seq) return;
@@ -359,11 +362,11 @@ async function verifyAccess(
       : Object.hasOwn(titles, id) && (admin || id === "me")
         ? id
         : "home";
-    document.querySelector("h1").textContent = user ? user.name : titles[page];
+    get("accountTitle").textContent = user ? user.name : titles[page];
     function nav(to, label) {
       const a = element(root, "a", label);
       a.href = "#" + to;
-      a.className = "nav";
+      a.className = label.startsWith("←") ? "nav back" : "nav";
     }
     if (page === "home") {
       element(root, "p", data.name + " · " + data.role);
@@ -426,24 +429,59 @@ async function verifyAccess(
     }
     if (page === "smtp") {
       const m = data.smtp;
+      const enabled = field(p, "Enable email", "checkbox", !!m.enabled);
+      const host = field(p, "SMTP server", "text", m.host);
+      const port = field(p, "SMTP port (465, 587 or custom)", "number", m.port);
+      port.min = 1;
+      port.max = 65535;
+      const tls = element(element(p, "label", "Encryption"), "select");
+      for (const [key, title] of [
+        ["implicit", "SSL/TLS"],
+        ["starttls", "STARTTLS"],
+      ])
+        element(tls, "option", title).value = key;
+      tls.value = m.tls;
+      port.onchange = () => {
+        if (port.value === "465") tls.value = "implicit";
+        if (port.value === "587") tls.value = "starttls";
+      };
+      const username = field(p, "SMTP username", "text", m.username);
+      const password = field(p, "SMTP password", "password", "");
+      password.autocomplete = "new-password";
+      if (m.saved) password.placeholder = "Leave blank to keep saved password";
       element(
         p,
         "p",
-        m.host
-          ? "Server · " + m.host + " port " + m.port
-          : "Configure the SMTP host and credentials on the server first.",
+        "Re-enter the password if changing server, port, encryption or username. Clear the username to remove stored credentials.",
       );
-      const enabled = field(p, "Enable email", "checkbox", !!m.enabled);
+      const display = field(p, "Sender name", "text", m.display);
       const sender = field(p, "Sender email", "email", m.sender);
-      button(p, "Save email settings", () =>
-        submit({ op: "mail", sender: sender.value, enabled: enabled.checked }),
+      button(p, "Save email settings", () => {
+        if (!port.reportValidity() || !sender.reportValidity()) return;
+        const secret = password.value;
+        password.value = "";
+        submit({
+          op: "mail",
+          enabled: enabled.checked,
+          host: host.value,
+          port: +port.value,
+          tls: tls.value,
+          username: username.value,
+          password: secret,
+          display: display.value,
+          sender: sender.value,
+        });
+      });
+      element(
+        p,
+        "p",
+        "Test email uses saved settings. Save and enable email first.",
       );
-      if (m.enabled) {
-        const to = field(p, "Test recipient", "email", "");
-        button(p, "Send test email", () =>
-          submit({ op: "testmail", recipient: to.value }),
-        );
-      }
+      const to = field(p, "Test recipient", "email", "");
+      button(p, "Send test email", () =>
+        submit({ op: "testmail", recipient: to.value }),
+      );
+      p.lastChild.disabled = !m.enabled;
     }
     if (page === "policy") {
       const idle = field(p, "Idle seconds", "number", data.policy.idle),
@@ -465,8 +503,31 @@ async function verifyAccess(
           ].join(" · "),
         );
   }
+  const panel = get("accountPanel");
+  panel.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    location.hash = "dashboard";
+  });
+  if (location.pathname === "/account")
+    history.replaceState(null, "", "/" + (location.hash || "#home"));
   function render() {
-    scrollTo(0, 0);
+    if (
+      !location.hash ||
+      location.hash === "#dashboard" ||
+      location.hash.startsWith("#register=")
+    ) {
+      seq++;
+      cleanup();
+      notice("");
+      get("accounts").replaceChildren();
+      if (panel.open) {
+        panel.close();
+        window.dispatchEvent(new Event("gate-return"));
+      }
+      return;
+    }
+    if (!panel.open) panel.showModal();
+    panel.scrollTop = 0;
     load().catch((e) => notice(e.message));
   }
   window.addEventListener("hashchange", render);

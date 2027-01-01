@@ -2,3 +2,4 @@ __pycache__/
 *.sqlite*
 gate_password_hash
 .env
+smtp.key

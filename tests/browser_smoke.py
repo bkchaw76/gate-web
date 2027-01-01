@@ -133,8 +133,39 @@ with tempfile.TemporaryDirectory() as tmp:
                         page.locator("#hingeLeft").evaluate("(el)=>el.style.transform")
                         == expected
                     )
+                    page.evaluate(
+                        "window.originalGate=document.querySelector('#hingeRight')"
+                    )
+                    page.locator("#profile").click()
+                    page.get_by_text("Email / SMTP settings", exact=True).click()
+                    page.get_by_label("SMTP password").wait_for()
+                    if mode == "full":
+                        page.get_by_label("SMTP server", exact=True).fill(
+                            "mail.invalid"
+                        )
+                        page.get_by_label("SMTP username").fill("test")
+                        page.get_by_label("SMTP password").fill("local-only")
+                        page.get_by_label("Sender email").fill("test@example.org")
+                        page.get_by_label("Enable email").check()
+                        page.get_by_text("Save email settings").click()
+                        page.get_by_text("Email settings saved").wait_for()
+                        assert not page.get_by_label("SMTP password").input_value()
+                        assert page.get_by_text("Send test email").is_enabled()
                     clock[0] += 6
                     page.locator("#btnClose:enabled").wait_for()
+                    assert (
+                        "Opened by Owner"
+                        in page.locator("#lastOpenedLabel").text_content()
+                    )
+                    page.get_by_text("← Account access", exact=True).click()
+                    page.get_by_text("My passkeys", exact=True).wait_for()
+                    page.get_by_text("← Gate dashboard").click()
+                    page.locator("#accountPanel").wait_for(state="hidden")
+                    assert page.evaluate(
+                        "window.originalGate===document.querySelector('#hingeRight')"
+                    )
+                    assert page.locator("#profile").inner_text() == "Owner"
+                    assert page.locator("#statusBadge").inner_text() == "OPEN"
                     page.locator("#btnClose").click()
                     page.locator("#statusBadge", has_text="CLOSING").wait_for()
                     clock[0] += 6

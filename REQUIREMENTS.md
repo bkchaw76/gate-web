@@ -52,3 +52,11 @@ All requirements must be tracked as implemented, tested or pending for each rele
 - [x] Optional server-controlled SMTP transport, sender and enable controls, test mail, formatted invitations, relay status and resend. Transport tests use mocks.
 - [ ] Verify live SMTP with authorized recipients, private DNS and proxy restrictions, native sharing, passkey prompts and screen fit on real devices. Recheck stale PWA login pages after cookie expiry.
 - [ ] Live HA control, production migration and deployment remain outside this change.
+
+## v0.3.2 simulator
+
+- [x] Same-document account navigation and continuous state polling. Both passkey sections retained. Back links omit the forward chevron.
+- [x] Last confirmed simulated opening time and operator retained through close and restart. Explicit external attribution label reserved for future trusted integration.
+- [x] Admin-only SMTP form, TLS verification, encrypted write-only password, saved settings, passkey checks and sanitized diagnostics.
+- [x] Automated policy, persistence, mock SMTP and Chromium virtual authenticator tests across phone and desktop viewport sizes.
+- [ ] Real iPhone PWA, Android and Windows Hello checks, actual SMTP delivery and private network validation remain pending. No deployment or HA integration.

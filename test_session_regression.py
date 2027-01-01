@@ -316,3 +316,77 @@ class SecurityRegression(unittest.TestCase):
             self.assertNotEqual(
                 self.run_op("resend", uid=self.uid)["code"], result["code"]
             )
+
+    def test_operator_on_confirmed_open_only(self):
+        for op in ("open_full", "open_pedestrian"):
+            result = self.run_op(op)
+            if op == "open_full":
+                self.assertIsNone(result["last_operator"])
+            self.now += 6
+            opened = self.store.snapshot(self.raw)
+            self.assertEqual(opened["last_operator"], "Owner")
+            self.run_op("close")
+            self.now += 6
+            restored = Store(self.store.path, lambda: self.now).snapshot(self.raw)
+            self.assertEqual(restored["last_operator"], "Owner")
+            self.assertEqual(restored["last_opened"], opened["last_opened"])
+
+    def test_private_smtp_credentials(self):
+        import invitations, secrets, ssl, smtplib
+        from unittest.mock import patch
+
+        password = secrets.token_hex(24)
+        data = dict(
+            enabled=True,
+            sender="test@example.org",
+            display="Gate",
+            username="tester",
+            host="smtp.example.org",
+            port=2465,
+            tls="implicit",
+        )
+        self.call("begin", dict(op="mail", password=password, **data))
+        with self.store.tx() as db:
+            self.assertNotIn(
+                password, db.execute("SELECT payload FROM proofs").fetchone()[0]
+            )
+            self.assertFalse(invitations.settings(db)["enabled"])
+        self.call("finish", self.cred(b"one"))
+        adapter = self.store.keys
+        self.store = Store(self.store.path, lambda: self.now)
+        self.store.keys = adapter
+        account = self.store.snapshot(self.raw, True)
+        self.assertTrue(account["smtp"]["saved"])
+        self.assertNotIn(password, json.dumps(account))
+        self.assertNotIn("secret", account["smtp"])
+        self.assertNotIn(password.encode(), Path(self.store.path).read_bytes())
+        self.assertEqual(
+            (Path(self.store.path).parent / "smtp.key").stat().st_mode & 0o777, 0o600
+        )
+        self.run_op("mail", password="", **data)
+        for changes in [
+            dict(host="other.invalid"),
+            dict(port=25),
+            dict(tls="starttls"),
+            dict(username="other"),
+        ]:
+            self.deny(400, self.run_op, "mail", **dict(data, **changes))
+        job = self.run_op("testmail", recipient="user@example.org")["_mail"]
+        with patch("invitations.smtplib.SMTP_SSL") as client:
+            smtp = client.return_value.__enter__.return_value
+            self.assertEqual(invitations.deliver(job), "accepted by SMTP")
+            smtp.login.assert_called_once_with("tester", password)
+            self.assertTrue(client.call_args.kwargs["context"].check_hostname)
+            smtp.login.side_effect = smtplib.SMTPAuthenticationError(
+                535, password.encode()
+            )
+            self.assertEqual(invitations.deliver(job), "failed authentication")
+            client.side_effect = ssl.SSLCertVerificationError()
+            self.assertIn("certificate", invitations.deliver(job))
+
+    def test_external_label_requires_explicit_confirmation(self):
+        with self.store.tx() as db:
+            self.store.confirmed_opening(db)
+            self.assertIsNone(self.store.state(db)["last_operator"])
+            self.store.confirmed_opening(db, external=True)
+            self.assertEqual(self.store.state(db)["last_operator"], "External control")

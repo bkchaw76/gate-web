@@ -5,6 +5,7 @@ const buttons = {
   open_pedestrian: "btnPedestrian",
   close: "btnClose",
 };
+let verifiedAt = 0;
 let csrf = "",
   busy = false,
   current = null,
@@ -38,6 +39,7 @@ function draw(s, latency) {
     $("feedback").textContent = "";
   document.body.classList.remove("gate-unverified");
   current = s;
+  verifiedAt = performance.now();
   const state = s.state,
     mode = s.gate_mode;
   $("statusBadge").textContent = state.toUpperCase();
@@ -63,7 +65,9 @@ function draw(s, latency) {
   $("gateLeft").style.color = color;
   $("gateRight").style.color = color;
   $("lastOpenedLabel").textContent = s.last_opened
-    ? "Opened " + new Date(s.last_opened * 1000).toLocaleString()
+    ? "Opened " +
+      new Date(s.last_opened * 1000).toLocaleString() +
+      (s.last_operator ? "\nOpened by " + s.last_operator : "")
     : "";
   $("connDot").dataset.online = String(valid);
   $("connText").textContent = "Simulator · " + latency + " ms";
@@ -95,7 +99,7 @@ async function api(path, data) {
   }
   const r = await fetch(path, options);
   if (r.status === 401) {
-    location.replace("/");
+    location.reload();
     throw Error("Session expired");
   }
   const j = await r.json();
@@ -118,8 +122,17 @@ async function poll() {
     polling = false;
   }
 }
+window.addEventListener("gate-return", () => {
+  if (current && performance.now() - verifiedAt > 4500) disable();
+  poll();
+});
 async function command(action) {
   if (busy || !current || $(buttons[action]).disabled) return;
+  if (performance.now() - verifiedAt > 4500) {
+    disable();
+    await poll();
+    return;
+  }
   busy = true;
   const g = ++generation;
   disable();
@@ -147,7 +160,7 @@ Object.entries(buttons).forEach(([action, id]) =>
 $("logout").addEventListener("click", async () => {
   try {
     await api("/api/logout", {});
-    location.replace("/");
+    location.reload();
   } catch (e) {
     $("feedback").textContent = e.message;
   }

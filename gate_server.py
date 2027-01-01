@@ -53,9 +53,13 @@ class Store:
             CREATE TABLE IF NOT EXISTS proofs(binding TEXT PRIMARY KEY, challenge TEXT, op TEXT, payload TEXT, expires REAL);
             CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at REAL, event TEXT, result TEXT, actor TEXT);
             CREATE TABLE IF NOT EXISTS gate(id INTEGER PRIMARY KEY CHECK(id=1), state TEXT, mode TEXT, until REAL, last_opened REAL, last_command REAL);
-            INSERT OR IGNORE INTO gate VALUES(1,'closed','full',0,NULL,0);
+            INSERT OR IGNORE INTO gate(id,state,mode,until,last_opened,last_command) VALUES(1,'closed','full',0,NULL,0);
             """)
             accounts.initialize(db)
+            invitations.initialize(db)
+            for column in ("pending_operator", "last_operator"):
+                if column not in {r[1] for r in db.execute("PRAGMA table_info(gate)")}:
+                    db.execute(f"ALTER TABLE gate ADD COLUMN {column} TEXT")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS mail_config(id INTEGER PRIMARY KEY, enabled INTEGER, sender TEXT);
                 INSERT OR IGNORE INTO mail_config VALUES(1,0,'');
@@ -101,11 +105,21 @@ class Store:
         )
         db.execute("DELETE FROM audit WHERE id <= (SELECT max(id)-10000 FROM audit)")
 
+    @staticmethod
+    def confirmed_opening(db, *, external=False):
+        # Only a future trusted state observer may explicitly classify an external opening.
+        db.execute(
+            "UPDATE gate SET last_operator=CASE WHEN ? THEN 'External control' ELSE pending_operator END,pending_operator=NULL WHERE id=1",
+            (external,),
+        )
+
     def state(self, db):
         now = self.clock()
         g = db.execute("SELECT * FROM gate WHERE id=1").fetchone()
         if g["state"] in ("opening", "closing") and now >= g["until"]:
             state = "open" if g["state"] == "opening" else "closed"
+            if state == "open":
+                self.confirmed_opening(db)
             db.execute(
                 "UPDATE gate SET state=?, last_opened=? WHERE id=1",
                 (state, g["until"] if state == "open" else g["last_opened"]),
@@ -115,6 +129,7 @@ class Store:
             "state": g["state"],
             "gate_mode": g["mode"],
             "last_opened": g["last_opened"],
+            "last_operator": g["last_operator"],
             "cooldown": now - g["last_command"] < 3,
             "simulation": True,
         }
@@ -286,6 +301,8 @@ class Store:
             opts = self.keys.authentication_options(
                 challenge, self.ids(db, a["id"]) if a else ()
             )
+        if op == "mail":
+            invitations.stage(db, data)
         db.execute(
             "INSERT OR REPLACE INTO proofs VALUES(?,?,?,?,?)",
             (
@@ -393,6 +410,10 @@ class Store:
                 if op == "close"
                 else ("full" if op == "open_full" else "pedestrian")
             )
+            if op != "close":
+                db.execute(
+                    "UPDATE gate SET pending_operator=? WHERE id=1", (u["name"],)
+                )
             db.execute(
                 "UPDATE gate SET state=?,mode=?,until=?,last_command=? WHERE id=1",
                 ("closing" if op == "close" else "opening", mode, now + 6, now),
@@ -456,7 +477,13 @@ class Store:
                 )
             self.invalidate(db, uid)
         elif op == "mail":
-            invitations.configure(db, d)
+            try:
+                invitations.configure(db, d)
+            except (ValueError, OSError):
+                raise GateError(
+                    400,
+                    "Check server, sender and port. Re-enter the password when changing server, port, TLS or username.",
+                )
             uid = "SMTP settings"
         elif op == "testmail":
             result["_mail"] = invitations.job(db, d["recipient"], actor)
@@ -709,24 +736,16 @@ class Handler(BaseHTTPRequestHandler):
                 if route in STATIC:
                     path, mime = STATIC[route]
                     self.send(200, (ROOT / path).read_bytes(), mime)
-                elif route == "/":
+                elif route in ("/", "/account"):
                     try:
                         self.server.store.snapshot(raw)
                     except GateError:
                         return self.login_page()
+                    page = (ROOT / "static/dashboard.html").read_text()
+                    panel = (ROOT / "static/account.html").read_text()
                     self.send(
                         200,
-                        (ROOT / "static/dashboard.html").read_bytes(),
-                        "text/html; charset=utf-8",
-                    )
-                elif route == "/account":
-                    try:
-                        self.server.store.snapshot(raw)
-                    except GateError:
-                        return self.login_page()
-                    self.send(
-                        200,
-                        (ROOT / "static/account.html").read_bytes(),
+                        page.replace("<!--ACCOUNT-->", panel),
                         "text/html; charset=utf-8",
                     )
                 elif route == "/api/account":

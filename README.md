@@ -1,4 +1,4 @@
-# Gate Web v0.3.1
+# Gate Web v0.3.2
 
 **Private simulator only.** This branch has no live actuation path. Keep the existing production container, its files and Home Assistant credentials separate. No deployment is authorized by this commit.
 
@@ -50,12 +50,16 @@ Tap your username → User management → a user. Select a role and review each 
 
 Open My passkeys to enroll an additional device. Administrators can also select a user and generate a link and QR or send an invitation. The code, link and locally generated QR PNG share one 10-minute, single-use credential. Open the link on a signed-out device connected over LAN or WireGuard. Verify the recipient before sharing. Treat copied links, saved images and email as sensitive. The link carries the code in the URL fragment. The registration page removes that fragment before submission. Use Invitation management to revoke or replace pending invitations. Resend invalidates the previous code, even if mail delivery fails.
 
-### Optional email
+## v0.3.2 navigation and opening history
 
-Email is disabled initially. The server operator controls the destination so account settings cannot redirect server credentials. For an approved test deployment, configure these values in the private Dockhand stack:
+Account Access opens over the dashboard. The same document keeps polling once a second while settings are visible. Polls do not extend idle time. On returning, the dashboard refreshes and refuses commands against an expired state sample. An offline dashboard marks the position unverified. Both passkey management entry points remain available.
 
-- GATE_SMTP_HOST for the trusted relay hostname
-- GATE_SMTP_PORT for 465 (implicit TLS, default) or 587 (required STARTTLS)
-- GATE_SMTP_USER for authenticated relays. Mount the password file read-only at /run/secrets/gate_smtp_password with read access for UID 10001. Leave the username unset only for a trusted relay accepting mail without authentication.
+The server records the initiating account when a full or pedestrian opening starts. Only completing the simulated opening updates the last opening time and operator. Closing preserves both. Older records may lack an operator. The External control label is reserved for a future trusted observer of confirmed external openings. This version has no such observer and no physical control path.
 
-Keep secrets out of the repository, browser and stack text. In Account access → Email / SMTP settings, review the server, enter the sender, enable email and save. Reopen this screen to send a test email to an authorized recipient. SMTP acceptance only confirms handoff to the relay. An unconfirmed result can mean a timeout. Check the pending invitation before regenerating it. No automatic retries.
+## Optional email
+
+In Account access → Email / SMTP settings, enter the server hostname, port, encryption mode, SMTP username and password, sender name and sender address. Enable email and save with a passkey. Use implicit SSL/TLS for port 465 or STARTTLS for 587 unless the provider specifies another combination. A custom port is supported. Use the saved settings to send a test to an authorized recipient. SMTP acceptance confirms relay handoff only. Delivery timeouts can leave the outcome uncertain. No messages are retried automatically.
+
+The password is write-only. Leave it blank to retain the existing password for the same host, port, TLS mode and username. Re-enter it after changing any of those fields. Clear username and password to configure a relay without authentication. Previous environment-based settings remain available until the first save.
+
+The application encrypts the password before writing pending challenges or configuration to SQLite. It generates /data/smtp.key with mode 0600 on first use. Keep the persistent test volume, including this key, through upgrades. Protect volume backups as credentials. Access to both key and database permits decryption. If the key is lost, re-enter the password. Use a dedicated test relay and secure the proxy-to-container network. Browser HTTPS terminates at the proxy and the existing backend listener uses HTTP. Never place credentials in source control or screenshots.
