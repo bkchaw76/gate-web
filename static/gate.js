@@ -36,7 +36,9 @@ function disconnected() {
   }
   $("connDot").dataset.online = "false";
   $("connDot").dataset.connection = "disconnected";
-  $("connText").textContent = "Disconnected";
+  $("connText").textContent = "Web Offline";
+  $("haDot").dataset.connection = "unknown";
+  $("haText").textContent = "HA Unknown";
   $("feedback").textContent = "Connection lost — controls disabled";
   document.body.classList.add("gate-unverified");
 }
@@ -59,11 +61,13 @@ function draw(s, latency) {
   needsRefresh = false;
   const health = s.ha_connection;
   const connection = readonly ? (health?.state || "connecting") : "connected";
-  $("connDot").dataset.online = String(connection === "connected");
-  $("connDot").dataset.connection = connection;
-  $("connText").textContent = !readonly ? "Simulator · " + latency + " ms" :
-    connection === "connected" ? "HA connected · " + health.latency_ms + " ms" :
-    connection === "connecting" ? "HA connecting…" : "HA disconnected";
+  $("connDot").dataset.online = "true";
+  $("connDot").dataset.connection = "connected";
+  $("connText").textContent = "Web " + latency + " ms";
+  $("haQuality").hidden = !readonly;
+  $("haDot").dataset.connection = connection;
+  $("haText").textContent = connection === "connected" ? "HA " + health.latency_ms + " ms" :
+    connection === "connecting" ? "HA Connecting" : "HA Offline";
   if (readonly) disable();
   if ($("landing")) {
     $("welcome").textContent = s.name;
