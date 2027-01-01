@@ -5,6 +5,8 @@ services:
     restart: "no"
     ports:
       - "192.168.8.8:8095:80"
+    extra_hosts:
+      - "home.jdemak.com:192.168.8.24"
     environment:
       GATE_MODE: ${GATE_MODE:-simulation}
       HA_ORIGIN: ${HA_ORIGIN:-}
