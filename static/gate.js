@@ -44,7 +44,9 @@ function gateSummary(s) {
   return ({closed:"Closed", opening:"Opening…", closing:"Closing…"})[s.state] || "Unavailable";
 }
 function draw(s, latency) {
-  if ($("btnOpen") && !["closed", "open", "opening", "closing"].includes(s.state)) {
+  const readonly = s.simulation !== true;
+  const valid = ["closed", "open", "opening", "closing"].includes(s.state);
+  if (!readonly && $("btnOpen") && !valid) {
     disconnected();
     return;
   }
@@ -54,6 +56,12 @@ function draw(s, latency) {
   current = s;
   verifiedAt = Date.now();
   needsRefresh = false;
+  const unavailable = readonly && (($("btnOpen") && !valid) ||
+    ($("unlock") && !["locked", "unlocked"].includes(s.door?.state)));
+  $("connDot").dataset.online = String(!unavailable);
+  const source = !readonly ? "Simulator" : unavailable ? "HA unavailable" : "HA read-only";
+  $("connText").textContent = source + " · " + latency + " ms";
+  if (readonly) disable();
   if ($("landing")) {
     $("welcome").textContent = s.name;
     if ($("gateSummary")) {
@@ -65,19 +73,23 @@ function draw(s, latency) {
       $("doorState").textContent = door.message === "timeout" ? "Confirmation timed out"
         : door.message === "failure" ? "Locked · Unlock failed"
         : ({locked:"Locked", pending:"Confirming…", unlocked:"Unlocked"})[door.state] || "Unavailable";
-      $("unlock").disabled = busy || door.state !== "locked";
+      $("unlock").disabled = readonly || busy || door.state !== "locked";
     }
-    if (!$("btnOpen")) {
-      $("connDot").dataset.online = "true";
-      $("connText").textContent = "Simulator · " + latency + " ms";
-      return;
-    }
+    if (!$("btnOpen")) return;
+  }
+  if (s.name) $("profile").textContent = s.name;
+  if (!valid) {
+    previous = null;
+    $("statusBadge").textContent = "UNKNOWN";
+    $("statusBadge").dataset.state = "unknown";
+    $("lastOpenedLabel").textContent = "Gate position unverified";
+    document.body.classList.add("gate-unverified");
+    return;
   }
   const state = s.state,
     mode = s.gate_mode;
   $("statusBadge").textContent = state.toUpperCase();
   $("statusBadge").dataset.state = state;
-  const valid = ["closed", "open", "opening", "closing"].includes(state);
   const angle = state === "open" || state === "opening" ? 85 : 0;
   const left = mode === "pedestrian" ? 0 : angle;
   if (previous === null && state !== "opening" && state !== "closing") {
@@ -104,11 +116,9 @@ function draw(s, latency) {
       opened.getFullYear() + " at " +
       [opened.getHours(), opened.getMinutes(), opened.getSeconds()]
         .map(n => String(n).padStart(2, "0")).join(":")
-    : "";
-  $("connDot").dataset.online = String(valid);
-  $("connText").textContent = "Simulator · " + latency + " ms";
+    : readonly ? "Last opening unavailable" : "";
   disable(false);
-  if (valid && !busy && !s.cooldown) {
+  if (!readonly && !busy && !s.cooldown) {
     $("btnOpen").disabled = state !== "closed";
     $("btnPedestrian").disabled = state !== "closed";
     $("btnClose").disabled = state !== "open";
@@ -119,7 +129,6 @@ function draw(s, latency) {
     if ($("gateLocation").textContent !== s.gate.location)
       $("gateLocation").textContent = s.gate.location;
   }
-  if (s.name) $("profile").textContent = s.name;
   for (const [op, id] of Object.entries(buttons))
     if (!s.allowed?.includes(op)) $(id).disabled = true;
   previous = state;
@@ -180,7 +189,7 @@ window.addEventListener("gate-return", () => {
 });
 async function command(action) {
   const door = action === "unlock_door";
-  if (busy || document.hidden || !current || $(door ? "unlock" : buttons[action]).disabled) return;
+  if (busy || document.hidden || current?.simulation !== true || $(door ? "unlock" : buttons[action]).disabled) return;
   if (needsRefresh) { await poll(); return; }
   if (Date.now() - verifiedAt > 4500) {
     disable();
@@ -246,6 +255,7 @@ function resume() {
     console.info('[gate-resume] foreground', { hiddenMs: Date.now() - suspendedAt, statusAgeMs: Date.now() - verifiedAt, busy });
     suspendedAt = null;
   }
+  if (current?.simulation === false && Date.now() - verifiedAt > 4500) disconnected();
   if (!current || Date.now() - verifiedAt > 4500 || navigator.onLine === false) disable();
   poll();
   timer = setInterval(poll, 1000);

@@ -3,3 +3,4 @@ __pycache__/
 gate_password_hash
 .env
 smtp.key
+ha_token

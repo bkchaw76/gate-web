@@ -1,4 +1,4 @@
-"""Gate Web 0.3.1: isolated simulation server; no live actuation path."""
+"""Gate Web 0.4.1: simulation or read-only HA; no live actuation path."""
 
 import argparse
 from html import escape
@@ -18,6 +18,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import ha_adapter
 import invitations
 import accounts
 from passkeys import Passkeys
@@ -40,7 +41,8 @@ class GateError(Exception):
 
 
 class Store:
-    def __init__(self, path, clock=time.time):
+    def __init__(self, path, clock=time.time, observer=None):
+        self.observer = observer
         self.path, self.clock = path, clock
         self.keys = Passkeys(HOST)
         with self.tx() as db:
@@ -254,7 +256,7 @@ class Store:
         with self.tx() as db:
             a = self.session(db, raw)
             result = dict(
-                **(self.state(db) if any(accounts.permits(a, x) for x in ACTIONS) else {"simulation": True}),
+                simulation=self.observer is None,
                 gate=dict(
                     db.execute("SELECT name,location FROM gate_settings").fetchone()
                 ),
@@ -264,10 +266,19 @@ class Store:
                 uid=a["id"],
                 allowed=[x for x in sorted(ACTIONS) if accounts.permits(a, x)],
             )
-            if a["allow_door"]:
-                row = self.door_state(db)
-                result["door"] = dict(state="unknown" if row["outcome"] == "unavailable" else row["state"],
-                                      message=row["message"])
+            if self.observer is not None:
+                sample = self.observer.read() if result["allowed"] or a["allow_door"] else {}
+                if result["allowed"]:
+                    result.update(ha_adapter.gate_view(sample))
+                if a["allow_door"]:
+                    result["door"] = ha_adapter.door_view(sample)
+            else:
+                if result["allowed"]:
+                    result.update(self.state(db))
+                if a["allow_door"]:
+                    row = self.door_state(db)
+                    result["door"] = dict(state="unknown" if row["outcome"] == "unavailable" else row["state"],
+                                          message=row["message"])
             if manage:
                 admin = a["role"] == "admin"
                 result["users"] = []
@@ -292,7 +303,8 @@ class Store:
                         )
                     )
                 if admin:
-                    result["door_test"] = db.execute("SELECT outcome FROM door").fetchone()[0]
+                    if self.observer is None:
+                        result["door_test"] = db.execute("SELECT outcome FROM door").fetchone()[0]
                     result["smtp"] = invitations.settings(db)
                     result["pending"] = [
                         dict(r)
@@ -330,6 +342,10 @@ class Store:
                 (binding, self.clock()),
             ).fetchone()
         )
+
+    def enforce_mode(self, op):
+        if self.observer is not None and op in ACTIONS | {"unlock_door", "door_test"}:
+            raise GateError(403, "Home Assistant is read-only")
 
     def begin(self, db, binding, a, data):
         op = data.get("op")
@@ -730,10 +746,12 @@ class Store:
                 if route.endswith("/begin"):
                     if isinstance(data.get("op"), str) and data["op"] in ACTIONS | {"unlock_door"}:
                         event = data["op"]
+                    self.enforce_mode(data.get("op"))
                     return self.begin(db, binding, a, data)
                 if not proof:
                     raise GateError(403, "Missing or expired verification")
                 event = proof["op"]
+                self.enforce_mode(event)
                 if self.grace(db, binding, a, event) and "ticket" in data:
                     if not hmac.compare_digest(proof["challenge"], data["ticket"]):
                         raise GateError(403, "Invalid verification")
@@ -878,6 +896,10 @@ class Handler(BaseHTTPRequestHandler):
             raise GateError(400, "Invalid request body")
 
     def gate_page(self, page):
+        if self.server.store.observer is not None:
+            page = (page.replace("Simulation only", "HA read-only")
+                    .replace("SIMULATION", "HA READ-ONLY")
+                    .replace(">Control gate</a>", ">View gate</a>"))
         with self.server.store.tx() as db:
             gate = db.execute(
                 "SELECT name,location FROM gate_settings WHERE id=1"
@@ -1034,15 +1056,14 @@ def main():
     group.add_argument("--bootstrap", metavar="NAME")
     group.add_argument("--recover", metavar="NAME")
     args = parser.parse_args()
-    if (
-        os.environ.get("GATE_MODE", "simulation") != "simulation"
-        or os.environ.get("HA_TOKEN")
-        or os.environ.get("HA_TOKEN_FILE")
-        or os.environ.get("GATE_HOST", HOST) != HOST
-    ):
-        raise SystemExit("Simulation host only. Live credentials forbidden.")
+    if os.environ.get("GATE_HOST", HOST) != HOST:
+        raise SystemExit("Test host only")
+    try:
+        observer = ha_adapter.configured_observer(os.environ)
+    except (KeyError, ValueError, OSError):
+        raise SystemExit("Invalid test mode or HA configuration") from None
     os.umask(0o077)
-    store = Store("/data/gate.sqlite3")
+    store = Store("/data/gate.sqlite3", observer=observer)
     if args.bootstrap or args.recover:
         import sys
 
@@ -1052,6 +1073,8 @@ def main():
             store.console((args.bootstrap or args.recover).strip(), bool(args.recover))
         )
         return
+    if observer is not None:
+        threading.Thread(target=observer.run, daemon=True).start()
     make_server(
         ("0.0.0.0", 80),
         store,

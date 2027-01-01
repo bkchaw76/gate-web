@@ -74,3 +74,10 @@ All requirements must be tracked as implemented, tested or pending for each rele
 - [x] Persistent administrator gate name and optional public location, fresh passkey verification and audit event.
 - [x] Consistent identity on sign-in, dashboard, invitation registration and both email formats. Default location blank.
 - [ ] Physical device layout verification and live invitation formatting after an approved test upgrade.
+
+## v0.4.1 — private read-only observation
+- [x] Backend-only, allowlisted HTTPS state reads with certificate checks, fixed secret file and no redirects. Keep simulation as the default in the private test stack.
+- [x] Enforce permissions independently for gate and door. Reject commands and simulator changes in observation mode. Expire old samples, discard failed reads and retry with backoff.
+- [x] Offline tests cover TLS, read paths, permission changes, pending proofs, invalid states and recovery.
+- [ ] Validate actual HA permissions, cover combinations, Singapore helper time and door state agreement after separate private-test approval.
+- [ ] Live commands, production migration and removal of simulation functionality from the production build remain separate.

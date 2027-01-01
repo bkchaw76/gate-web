@@ -261,6 +261,27 @@ with tempfile.TemporaryDirectory() as tmp:
                 page.locator("#profile").click()
                 page.get_by_text("My passkeys", exact=True).wait_for()
                 assert page.locator(".nav").count() == 1
+                from unittest.mock import Mock
+                from ha_adapter import FULL, PED, LOCK, STATUS, OPENED
+                server.store.observer = Mock()
+                server.store.observer.read.return_value = {
+                    FULL: "closed", PED: "open", LOCK: "locked", STATUS: "off",
+                    OPENED: "2026-01-01 00:00:00",
+                }
+                page.goto(f"https://{server.host}/")
+                page.locator("#gateSummary", has_text="Pedestrian open").wait_for()
+                page.locator("#doorState", has_text="Locked").wait_for()
+                assert page.locator("#unlock").is_disabled()
+                page.get_by_text("View gate").click()
+                assert page.locator("#btnClose").is_disabled()
+                page.locator("#lastOpenedLabel", has_text="External control").wait_for()
+                server.store.observer.read.return_value = {}
+                page.locator("#statusBadge", has_text="UNKNOWN").wait_for()
+                server.store.observer.read.return_value = {FULL:"closed", PED:"closed"}
+                page.locator("#statusBadge", has_text="CLOSED").wait_for()
+                assert page.locator("#btnOpen").is_disabled()
+                assert page.locator("#btnPedestrian").is_disabled()
+                server.store.observer = None
                 assert not errors, errors
                 assert not external, external
                 ctx.close()

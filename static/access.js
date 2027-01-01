@@ -408,7 +408,7 @@ async function verifyAccess(
       pending: "Invitation management",
       policy: "Session settings",
       gate: "Gate settings",
-      door: "Front door simulation",
+      ...(data.simulation ? {door: "Front door simulation"} : {}),
       smtp: "Email / SMTP settings",
       logs: "Recent activity",
     };
@@ -437,7 +437,7 @@ async function verifyAccess(
         "smtp",
         "logs",
       ])
-        if (admin || k === "me") nav(k, titles[k]);
+        if (titles[k] && (admin || k === "me")) nav(k, titles[k]);
       return;
     }
     const sub = ["edit", "add"].includes(page);

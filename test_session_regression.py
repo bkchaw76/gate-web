@@ -530,6 +530,40 @@ class SecurityRegression(unittest.TestCase):
             if not door:
                 self.deny(403, self.call, "begin", dict(op="unlock_door"))
 
+    def test_readonly_permissions_and_pending_proof(self):
+        self.set_devices(True, True)
+        proof = self.call("begin", dict(op="open_full"))
+        self.store.observer = Mock()
+        self.store.observer.read.return_value = {
+            "cover.front_gate":"open", "cover.pedestrian_gate":"closed",
+            "lock.aqara_a100_pro":"locked",
+            "input_boolean.input_boolean_front_door_lock_status":"off",
+            "input_datetime.gate_last_opened":"2026-01-01 08:00:00",
+        }
+        self.deny(403, self.call, "finish", dict(ticket=proof["ticket"]))
+        for op in ("open_full", "open_pedestrian", "close", "unlock_door", "door_test"):
+            self.deny(403, self.call, "begin", dict(op=op))
+        for gate, door in [(True,True), (False,True), (True,False), (False,False)]:
+            self.set_devices(gate, door)
+            for manage in (False, True):
+                view = self.store.snapshot(self.raw, manage)
+                self.assertFalse(view["simulation"])
+                self.assertNotIn("door_test", view)
+                self.assertEqual("door" in view, door)
+                self.assertEqual("last_opened" in view, gate)
+                self.assertEqual("state" in view, gate)
+                if gate:
+                    self.assertEqual(view["state"], "open")
+                    self.assertEqual(view["last_operator"], "External control")
+        self.store.observer.read.return_value = {}
+        self.set_devices(True, True)
+        view = self.store.snapshot(self.raw)
+        self.assertEqual(view["state"], "unknown")
+        self.assertEqual(view["door"]["state"], "unknown")
+        with self.store.tx() as db:
+            self.assertEqual(db.execute("SELECT state FROM gate").fetchone()[0], "closed")
+            self.assertEqual(db.execute("SELECT state FROM door").fetchone()[0], "locked")
+
     def test_door_proof(self):
         self.set_devices(False, True)
         other = self.login(b"one", self.uid)

@@ -1,8 +1,26 @@
-# Gate Web v0.4.0-dev.3
+# Gate Web v0.4.1
 
-Home Access simulator. In Account access → User management, enable Allow front door unlock for an individual user. Sign in again after permission changes. Gate-only users keep the original dashboard. Every simulated unlock requires its own passkey. Use Front door simulation to select an outcome or reset unknown status. LAN and WireGuard restrictions depend on the trusted proxy ACL described below.
+Home Access defaults to simulation. In Account access → User management, enable Allow front door unlock for an individual user. Sign in again after permission changes. Gate-only users keep the original dashboard. Every simulated unlock requires its own passkey. Use Front door simulation to select an outcome or reset unknown status. LAN and WireGuard restrictions depend on the trusted proxy ACL described below.
 
-**Private simulator only.** This branch has no live actuation path. Keep the existing production container, its files and Home Assistant credentials separate. No deployment is authorized by this commit.
+**Private test only.** This branch has no live actuation path. Keep the existing production container, its files and Home Assistant credentials separate. No deployment is authorized by this commit.
+
+## Optional Home Assistant read-only mode
+
+Keep the checked-in Compose configuration in simulation. For a separately approved private observation test, use the existing gateapp-test stack in Dockhand. Preserve the test volume, proxy restrictions and host. In the private stack configuration, replace the mode and add these two environment settings.
+
+    GATE_MODE: ha_readonly
+    HA_ORIGIN: https://ha.example.invalid:8123
+    HA_TOKEN_FILE: /run/secrets/ha_token
+
+Use the actual fixed HTTPS origin with a trusted certificate and matching hostname. The example is deliberately nonfunctional. Add a read-only bind mount alongside the existing data volume.
+
+    - /opt/gateapp-test/ha_token:/run/secrets/ha_token:ro
+
+Provision that file outside the repository, readable only by UID 10001 (mode 0400). Use a separate non-admin HA identity restricted to reading the five entities in docs/home-access-spec.md. Never reuse a production or FaceAccess token. Do not paste a token into chat, YAML, environment values or logs. An invalid configuration stops startup. An unreachable HA server, a TLS error or a rejected request results in unknown status. There is no automatic simulation fallback.
+
+The observer makes a single shared series of five HTTPS GET requests while authenticated users view devices. It waits two seconds between successful samples and backs off to at most 30 seconds after errors. Samples expire six seconds after collection begins. This measures freshness of the read, not physical sensor activity. Browser ping measures the web server round trip. No credentials, entity attributes or raw errors are sent to browsers. The read-only dashboard disables all gate and door actions and hides simulator settings. The backend rejects command challenges and completions. User and passkey administration remain available.
+
+Before any later control phase, compare both covers at rest and during normal movement, check the two door readings agree through auto-lock, verify helper timestamps and confirm recovery from a test connection failure. Do not restart HA. To resume simulation after approval, restore the original Compose configuration, removing both HA settings and the secret mount. Keep the v0.4.0-dev.3 image and matching test volume backup for rollback.
 
 ## Test environment
 
@@ -56,7 +74,7 @@ Open My passkeys to enroll an additional device. Administrators can also select 
 
 Account Access opens over the dashboard. The same document keeps polling once a second while settings are visible. Polls do not extend idle time. On returning, the dashboard refreshes and refuses commands against an expired state sample. An offline dashboard marks the position unverified. Both passkey management entry points remain available.
 
-The server records the initiating account when a full or pedestrian opening starts. Only completing the simulated opening updates the last opening time and operator. Closing preserves both. Older records may lack an operator. The External control label is reserved for a future trusted observer of confirmed external openings. This version has no such observer and no physical control path.
+The server records the initiating account when a full or pedestrian opening starts. Only completing the simulated opening updates the last opening time and operator. Closing preserves both. Older records may lack an operator. In HA read-only mode, the last opening comes exclusively from the Singapore-local date and time helper. The display uses the browser’s local time. External control means no Gate Web operator can be attributed. Missing or invalid times are unavailable.
 
 ## Optional email
 

@@ -1,6 +1,6 @@
 # Home Access integration — approved design
 
-Baseline v0.3.9. The development branch implements simulation only. Live integration remains pending.
+Baseline v0.3.9. v0.4.1 supports simulation or optional read-only observation. Live actuation remains pending.
 
 ## Navigation and layout
 - Gate-only accounts go directly to the existing gate dashboard.
@@ -21,6 +21,12 @@ Extend, do not replace, the existing edit page. Preserve role radio buttons, acc
 - Door unlock LAN/WireGuard only, enforce at trusted backend/proxy boundary; do not trust arbitrary forwarded headers. Single-use action-bound authorization, CSRF, rate limits, audit, no browser HA credentials. Fail closed on stale or unknown status. Separate least-privilege HA permissions.
 - Preserve existing passkeys on same deployment/domain; production domain requires its own enrollment where RP IDs differ.
 - No public self-registration.
+
+## v0.4.1 observation rules
+- Read only cover.front_gate, cover.pedestrian_gate, input_datetime.gate_last_opened, lock.aqara_a100_pro and input_boolean.input_boolean_front_door_lock_status. Never read or write the request helper.
+- Both covers closed means closed. A single active cover supplies the mode and state. Simultaneous activity or an invalid cover means unknown until the physical mapping is confirmed.
+- Show locked only for locked plus off and unlocked only for unlocked plus on. Missing or inconsistent readings mean unknown. A read is not confirmation of a specific unlock request.
+- Keep simulation explicit on the private simulator. Remove simulation wording, settings and routes from the eventual production build. Never substitute simulated results during a live outage.
 
 ## Acceptance and rollout
 Complete v0.3.9 physical tests separately. Implement simulated Home Access and verify routing for every permission combination, default deny, direct API rejection, session invalidation, fresh passkey and replay rejection, timeout and external state updates, all existing user management functions, responsive iOS/Android/Windows layout and footer. Verify real HA gate integration and door integration separately before enabling actual actuation. Keep main and experimental/security-hardening unchanged; no production deployment from this specification commit.

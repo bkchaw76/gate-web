@@ -96,7 +96,7 @@ class HATests(unittest.TestCase):
 
         client = HAReadClient("https://ha.invalid", "mock-token", mock)
         self.assertEqual(set(client.snapshot()), set(ENTITIES))
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 5)
         self.assertTrue(
             all(h["Authorization"] == "Bearer mock-token" for _, h in calls)
         )
@@ -110,7 +110,7 @@ class HATests(unittest.TestCase):
                 "mock",
                 lambda url, h: {
                     "entity_id": url.rsplit("/", 1)[1],
-                    "state": "unavailable",
+                    "state": None,
                 },
             ).snapshot()
 
