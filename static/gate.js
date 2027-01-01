@@ -3,7 +3,18 @@ const $ = id => document.getElementById(id);
 const buttons = {open_full:"btnOpen",open_pedestrian:"btnPedestrian",close:"btnClose"};
 let csrf="", busy=false, current=null, previous=null, timer, polling=false, generation=0;
 function disable(){Object.values(buttons).forEach(id=>$(id).disabled=true);}
+function disconnected(){
+  generation++;current=null;previous=null;csrf="";disable();
+  $("statusBadge").textContent="UNKNOWN";$("statusBadge").dataset.state="unknown";
+  $("connDot").dataset.online="false";$("connText").textContent="Disconnected";
+  $("lastOpenedLabel").textContent="Gate position unverified";
+  $("feedback").textContent="Connection lost — controls disabled";
+  document.body.classList.add("gate-unverified");
+}
 function draw(s, latency) {
+  if(!["closed","open","opening","closing"].includes(s.state)){disconnected();return;}
+  if(document.body.classList.contains("gate-unverified")) $("feedback").textContent="";
+  document.body.classList.remove("gate-unverified");
   current=s; const state=s.state, mode=s.gate_mode;
   $("statusBadge").textContent=state.toUpperCase();
   $("statusBadge").dataset.state=state;
@@ -38,18 +49,20 @@ async function poll(){
   if(busy||polling)return;
   polling=true;const g=generation;
   try{const [s,ms]=await api("/api/state");if(busy||g!==generation)return;csrf=s.csrf;draw(s,ms);}
-  catch(e){if(busy||g!==generation)return;current=null;previous=null;disable();$("statusBadge").textContent="UNKNOWN";$("statusBadge").dataset.state="unknown";$("connDot").dataset.online="false";$("connText").textContent="Disconnected";}
+  catch(e){if(busy||g!==generation)return;disconnected();}
   finally{polling=false;}
 }
 async function command(action){
   if(busy||!current||$(buttons[action]).disabled)return;
-  busy=true;generation++;disable();$("feedback").textContent="";
-  try{const [challenge]=await api("/api/challenge",{action});const [result]=await api("/api/command",{action,challenge:challenge.challenge});$("feedback").textContent="Simulated command accepted";draw(result,0);}
-  catch(e){$("feedback").textContent=e.message;current=null;}
+  busy=true;const g=++generation;disable();$("feedback").textContent="";
+  try{const [challenge]=await api("/api/challenge",{action});if(g!==generation)return;const [result]=await api("/api/command",{action,challenge:challenge.challenge});if(g!==generation)return;$("feedback").textContent="Simulated command accepted";draw(result,0);}
+  catch(e){disconnected();}
   finally{busy=false;await poll();}
 }
 Object.entries(buttons).forEach(([action,id])=>$(id).addEventListener("click",()=>command(action)));
 $("logout").addEventListener("click",async()=>{try{await api("/api/logout",{});location.replace("/");}catch(e){$("feedback").textContent=e.message;}});
-window.addEventListener("pagehide",()=>{disable();clearInterval(timer);});
+window.addEventListener("offline",disconnected);
+window.addEventListener("online",()=>poll());
+window.addEventListener("pagehide",()=>{disconnected();clearInterval(timer);});
 window.addEventListener("pageshow",()=>{clearInterval(timer);poll();timer=setInterval(poll,1000);});
 if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
