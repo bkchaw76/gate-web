@@ -51,7 +51,7 @@ select {
   border-radius: 0.6rem;
   max-width: 100%;
 }
-input:not([type="checkbox"]),
+input:not([type="checkbox"]):not([type="radio"]),
 select {
   width: 100%;
 }
@@ -83,4 +83,64 @@ button:disabled {
   color: #513706;
   border-radius: 0.6rem;
   user-select: all;
+}
+.nav {
+  display: block;
+  background: white;
+  padding: 1rem;
+  margin: 0.6rem 0;
+  border-radius: 0.85rem;
+  text-decoration: none;
+}
+.nav::after {
+  content: "›";
+  float: right;
+}
+fieldset {
+  border: 0;
+  padding: 0;
+  margin: 1rem 0;
+  min-width: 0;
+}
+legend,
+h2 {
+  font-size: 1.1rem;
+  font-weight: 650;
+  color: #205546;
+}
+h2:not(:first-child) {
+  padding-top: 1rem;
+  border-top: 1px solid #dbe4e0;
+}
+label:has(input:is([type="checkbox"], [type="radio"])) {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 2.4rem;
+}
+label input:is([type="checkbox"], [type="radio"]) {
+  order: -1;
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  accent-color: #235444;
+}
+input[type="datetime-local"] {
+  min-width: 0;
+  max-width: 100%;
+  appearance: none;
+  min-height: 3rem;
+}
+.danger {
+  background: #a62930;
+}
+section img {
+  display: block;
+  width: 18rem;
+  max-width: 100%;
+  margin: 1rem auto;
+}
+section a {
+  margin-right: 1rem;
 }

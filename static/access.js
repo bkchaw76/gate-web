@@ -13,7 +13,9 @@ async function verifyAccess(
       cache: "no-store",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(
+        ["issue", "resend", "testmail"].includes(data.op) ? 30000 : 6000,
+      ),
     });
     if (r.status === 401 && !publicFlow) location.replace("/");
     const j = await r.json();
@@ -31,7 +33,8 @@ async function verifyAccess(
       .replace(/\+/g, "-")
       .replace(/\//g, "_")
       .replace(/=+$/, "");
-  const { options } = await post("begin", data);
+  const { options, ticket } = await post("begin", data);
+  if (ticket) return post("finish", { ticket });
   options.challenge = decode(options.challenge);
   if (options.user) options.user.id = decode(options.user.id);
   for (const k of [
@@ -81,17 +84,17 @@ async function verifyAccess(
     try {
       const result = await verifyAccess(data, csrf, !!get("signin"));
       if (result.code) {
-        notice("Private registration code · valid for 10 minutes");
-        const field = element(get("notice"), "input");
-        field.readOnly = true;
-        field.value = result.code;
-        field.onclick = () => field.select();
-        setTimeout(() => field.remove(), 600000);
-        scrollTo(0, 0);
+        showInvite(result);
+      } else if (result.delivery) {
+        notice("SMTP test · " + result.delivery);
       } else if (data.op === "register") {
         get("code").value = "";
         notice("Passkey created. Sign in to continue.");
-      } else location.replace(data.op === "login" ? "/" : "/account");
+      } else if (data.op === "login") location.replace("/");
+      else
+        location.replace(
+          "/account" + (["create", "edit"].includes(data.op) ? "#users" : ""),
+        );
     } catch (e) {
       notice(e.message);
       scrollTo(0, 0);
@@ -100,6 +103,11 @@ async function verifyAccess(
     }
   }
   if (get("signin")) {
+    if (/^#register=[A-Za-z0-9_-]{32}$/.test(location.hash)) {
+      get("code").value = location.hash.slice(10);
+      history.replaceState(null, "", location.pathname);
+      document.querySelector("details").open = true;
+    }
     csrf = document.querySelector("meta[name=csrf]").content;
     get("signin").onclick = () => submit({ op: "login" });
     get("register").onclick = () =>
@@ -123,14 +131,103 @@ async function verifyAccess(
   function button(p, title, fn) {
     element(p, "button", title).onclick = fn;
   }
+  let cleanup = () => {};
+  function showInvite(result) {
+    cleanup();
+    const root = get("accounts");
+    root.replaceChildren();
+    notice(
+      result.delivery
+        ? "Email · " + result.delivery
+        : "Private registration invitation",
+    );
+    const p = element(root, "section");
+    element(
+      p,
+      "p",
+      "Share only with the intended user. The link, QR and code work once, for 10 minutes from issue. Open while signed out on LAN or WireGuard.",
+    );
+    const link = field(p, "Registration link", "text", result.url);
+    const code = field(p, "One-time code", "text", result.code);
+    for (const f of [code, link]) {
+      f.readOnly = true;
+      f.onclick = () => f.select();
+    }
+    button(p, "Copy link", async () => {
+      try {
+        await navigator.clipboard.writeText(result.url);
+        notice("Link copied");
+      } catch {
+        link.select();
+        notice("Select Copy on your device");
+      }
+    });
+    const file = new File(
+      [Uint8Array.from(atob(result.qr), (c) => c.charCodeAt(0))],
+      "gate-invitation.png",
+      { type: "image/png" },
+    );
+    const url = URL.createObjectURL(file);
+    function share(label, payload) {
+      if (
+        navigator.share &&
+        (!navigator.canShare || navigator.canShare(payload))
+      )
+        button(p, label, () =>
+          navigator.share(payload).catch((e) => {
+            if (e.name !== "AbortError")
+              notice("Use Copy link or Save QR instead");
+          }),
+        );
+    }
+    share("Share link", { url: result.url });
+    const img = element(p, "img");
+    img.src = url;
+    img.alt = "Private registration QR";
+    share("Share QR", { files: [file] });
+    const save = element(p, "a", "Save QR");
+    save.href = url;
+    save.download = file.name;
+    button(p, "Done", () => location.reload());
+    const timer = setTimeout(() => location.reload(), 600000);
+    cleanup = () => {
+      clearTimeout(timer);
+      URL.revokeObjectURL(url);
+    };
+    scrollTo(0, 0);
+  }
   function editor(p, u) {
+    element(p, "h2", "Account settings");
     const name = u ? null : field(p, "Name", "text", "");
-    const role = element(element(p, "label", "Role"), "select");
-    for (const r of ["guest", "resident", "admin"]) element(role, "option", r);
-    role.value = u?.role || "guest";
+    const enabled = field(
+      p,
+      "Account enabled",
+      "checkbox",
+      u ? !!u.enabled : true,
+    );
+    const roles = element(p, "fieldset");
+    element(roles, "legend", "Role");
+    const permissions = {};
+    let role = u?.role || "guest";
+    for (const [value, label] of Object.entries({
+      admin: "Administrator",
+      resident: "Resident",
+      guest: "Guest",
+    })) {
+      const radio = field(roles, label, "radio", value);
+      radio.name = "role";
+      radio.checked = role === value;
+      radio.onchange = () => {
+        role = value;
+        if (!u)
+          for (const op in permissions)
+            permissions[op].checked =
+              role !== "guest" || op === "open_pedestrian";
+      };
+    }
     const expires = field(
       p,
-      "Expires locally (required for guests)",
+      "Local expiry (required for guests)",
       "datetime-local",
       "",
     );
@@ -140,114 +237,246 @@ async function verifyAccess(
         .toISOString()
         .slice(0, 16);
     }
-    const enabled = field(p, "Enabled", "checkbox", u ? !!u.enabled : true);
-    const permissions = {};
-    for (const op of ["open_full", "open_pedestrian", "close"])
+    element(p, "h2", "Gate permissions");
+    for (const [op, label] of Object.entries({
+      open_full: "Full gate opening",
+      open_pedestrian: "Pedestrian opening",
+      close: "Gate closing",
+    }))
       permissions[op] = field(
         p,
-        op.replace("_", " "),
+        label,
         "checkbox",
         u ? u.allowed.includes(op) : op === "open_pedestrian",
       );
-    if (!u)
-      role.onchange = () => {
-        for (const op in permissions)
-          permissions[op].checked =
-            role.value !== "guest" || op === "open_pedestrian";
-      };
+    element(p, "h2", "Security");
+    const verify = field(
+      p,
+      "Require passkey for gate operations",
+      "checkbox",
+      !!u?.verify_gate,
+    );
+    element(
+      p,
+      "p",
+      "Sign-in and sensitive account changes always require a passkey.",
+    );
     button(p, u ? "Save changes" : "Create account", () =>
       submit({
         op: u ? "edit" : "create",
         uid: u?.id,
         name: name?.value,
         enabled: enabled.checked,
-        role: role.value,
+        role,
+        verify_gate: verify.checked,
         expires: expires.value ? Date.parse(expires.value) / 1000 : null,
         allowed: Object.keys(permissions).filter((k) => permissions[k].checked),
       }),
     );
   }
+  function keys(p, u, admin, smtp) {
+    element(p, "h2", "Registered passkeys");
+    for (const k of u.keys) {
+      const row = element(
+        p,
+        "p",
+        new Date(k.created * 1000).toLocaleString() +
+          " · " +
+          k.key.slice(0, 10) +
+          " ",
+      );
+      button(row, "Revoke passkey", () => {
+        if (
+          confirm(
+            "Revoke this passkey and sign out this account on every device?",
+          )
+        )
+          submit({ op: "revoke", uid: u.id, key: k.key });
+      });
+      row.lastChild.className = "danger";
+    }
+    if (!u.enabled) return;
+    element(
+      p,
+      "p",
+      "A new invitation replaces any previous unused code for this user.",
+    );
+    button(
+      p,
+      u.keys.length
+        ? "Add another passkey"
+        : "Generate registration link and QR",
+      () => submit({ op: "issue", uid: u.id }),
+    );
+    if (admin && smtp.enabled) {
+      const email = field(p, "Recipient email", "email", "");
+      button(p, "Send registration invitation", () => {
+        if (
+          email.value &&
+          email.reportValidity() &&
+          confirm(
+            "Send a registration link for " +
+              u.name +
+              " (" +
+              u.role +
+              ") to " +
+              email.value +
+              "?",
+          )
+        )
+          submit({ op: "issue", uid: u.id, recipient: email.value });
+      });
+    }
+  }
+  let seq = 0;
   async function load() {
+    const current = ++seq;
+    cleanup();
+    notice("");
+    const root = get("accounts");
+    root.replaceChildren();
     const r = await fetch("/api/account", { cache: "no-store" });
     if (r.status === 401) return location.replace("/");
     if (!r.ok) throw Error("Account data unavailable");
     const data = await r.json();
+    if (current !== seq) return;
     csrf = data.csrf;
-    const root = get("accounts"),
-      admin = data.role === "admin";
-    element(root, "p", data.name + " · " + data.role);
-    if (admin) editor(element(root, "details"), null);
-    if (admin)
-      root.lastChild.prepend(
-        Object.assign(document.createElement("summary"), {
-          textContent: "Add user",
-        }),
-      );
-    for (const u of data.users) {
-      const p = element(root, "details");
-      element(
-        p,
-        "summary",
-        u.name + " · " + u.role + (u.enabled ? "" : " · disabled"),
-      );
-      if (admin) editor(p, u);
-      if (u.enabled)
-        button(p, "New registration code", () =>
-          submit({ op: "issue", uid: u.id }),
+    const admin = data.role === "admin";
+    const titles = {
+      home: "Account access",
+      users: "User management",
+      add: "Add user",
+      me: "My passkeys",
+      pending: "Invitation management",
+      policy: "Session settings",
+      smtp: "Email / SMTP settings",
+      logs: "Recent activity",
+    };
+    const id = location.hash.slice(1) || "home";
+    const user = admin && data.users.find((u) => u.id === id);
+    const page = user
+      ? "edit"
+      : Object.hasOwn(titles, id) && (admin || id === "me")
+        ? id
+        : "home";
+    document.querySelector("h1").textContent = user ? user.name : titles[page];
+    function nav(to, label) {
+      const a = element(root, "a", label);
+      a.href = "#" + to;
+      a.className = "nav";
+    }
+    if (page === "home") {
+      element(root, "p", data.name + " · " + data.role);
+      for (const k of ["users", "me", "pending", "policy", "smtp", "logs"])
+        if (admin || k === "me") nav(k, titles[k]);
+      return;
+    }
+    const sub = ["edit", "add"].includes(page);
+    nav(sub ? "users" : "home", sub ? "← User management" : "← Account access");
+    if (page === "users") {
+      nav("add", "Add user");
+      for (const u of data.users)
+        nav(
+          u.id,
+          u.name +
+            " · " +
+            u.role +
+            (!u.enabled
+              ? " · disabled"
+              : u.expires && u.expires * 1000 <= Date.now()
+                ? " · expired"
+                : ""),
         );
-      for (const k of u.keys) {
-        const row = element(
+      return;
+    }
+    const p = element(root, "section");
+    if (sub) editor(p, user);
+    if (page === "edit" || page === "me")
+      keys(
+        p,
+        user || data.users.find((u) => u.id === data.uid),
+        admin,
+        data.smtp,
+      );
+    const names = new Map(data.users.map((u) => [u.id, u.name]));
+    if (page === "pending") {
+      if (!data.pending.length) element(p, "p", "No pending invitations");
+      for (const i of data.pending) {
+        element(p, "h2", names.get(i.uid));
+        element(
           p,
           "p",
-          new Date(k.created * 1000).toLocaleString() +
-            " · " +
-            k.key.slice(0, 10) +
-            " ",
+          [
+            i.recipient,
+            i.status,
+            "Expires " + new Date(i.expires * 1000).toLocaleString(),
+          ]
+            .filter(Boolean)
+            .join(" · "),
         );
-        button(row, "Revoke", () => {
-          if (
-            confirm(
-              "Revoke this passkey and sign out this account on every device?",
-            )
-          )
-            submit({ op: "revoke", uid: u.id, key: k.key });
+        button(p, i.recipient ? "Resend email" : "Regenerate link and QR", () =>
+          submit({ op: "resend", uid: i.uid }),
+        );
+        button(p, "Revoke invitation", () => {
+          if (confirm("Cancel this invitation?"))
+            submit({ op: "cancel", uid: i.uid });
         });
+        p.lastChild.className = "danger";
       }
     }
-    if (!admin) return;
-    const settings = element(root, "details");
-    element(settings, "summary", "Session settings");
-    const idle = field(settings, "Idle seconds", "number", data.policy.idle);
-    const life = field(
-      settings,
-      "Maximum seconds",
-      "number",
-      data.policy.lifetime,
-    );
-    button(settings, "Save and sign everyone out", () =>
-      submit({ op: "policy", idle: +idle.value, lifetime: +life.value }),
-    );
-    const logs = element(root, "details");
-    element(logs, "summary", "Recent activity");
-    const names = new Map(data.users.map((u) => [u.id, u.name]));
-    for (const row of data.audit)
+    if (page === "smtp") {
+      const m = data.smtp;
       element(
-        logs,
+        p,
         "p",
-        [
-          new Date(row.at * 1000).toLocaleString(),
-          names.get(row.actor) || row.actor,
-          row.event,
-          row.result.replace(/[a-f0-9]{64}/g, (x) => names.get(x) || x),
-        ].join(" · "),
+        m.host
+          ? "Server · " + m.host + " port " + m.port
+          : "Configure the SMTP host and credentials on the server first.",
       );
+      const enabled = field(p, "Enable email", "checkbox", !!m.enabled);
+      const sender = field(p, "Sender email", "email", m.sender);
+      button(p, "Save email settings", () =>
+        submit({ op: "mail", sender: sender.value, enabled: enabled.checked }),
+      );
+      if (m.enabled) {
+        const to = field(p, "Test recipient", "email", "");
+        button(p, "Send test email", () =>
+          submit({ op: "testmail", recipient: to.value }),
+        );
+      }
+    }
+    if (page === "policy") {
+      const idle = field(p, "Idle seconds", "number", data.policy.idle),
+        life = field(p, "Maximum seconds", "number", data.policy.lifetime);
+      button(p, "Save and sign everyone out", () =>
+        submit({ op: "policy", idle: +idle.value, lifetime: +life.value }),
+      );
+    }
+    if (page === "logs")
+      for (const row of data.audit)
+        element(
+          p,
+          "p",
+          [
+            new Date(row.at * 1000).toLocaleString(),
+            names.get(row.actor) || row.actor,
+            row.event,
+            row.result.replace(/[a-f0-9]{64}/g, (x) => names.get(x) || x),
+          ].join(" · "),
+        );
   }
+  function render() {
+    scrollTo(0, 0);
+    load().catch((e) => notice(e.message));
+  }
+  window.addEventListener("hashchange", render);
   window.addEventListener("pageshow", (e) => {
     if (e.persisted) location.reload();
   });
   window.addEventListener("pagehide", () => {
+    cleanup();
     notice("");
     get("accounts").replaceChildren();
   });
-  load().catch((e) => notice(e.message));
+  render();
 })();

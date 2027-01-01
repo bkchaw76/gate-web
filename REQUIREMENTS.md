@@ -40,6 +40,15 @@ All requirements must be tracked as implemented, tested or pending for each rele
 - [x] Implemented and locally tested named accounts, admin-only user administration, granular permissions, guest expiry, single-use registration codes, multiple credentials, revocation, last-admin guard and console recovery.
 - [x] Implemented WebAuthn login and fresh user verification for simulated actions and access changes. Local Chromium virtual authenticator exercised registration, login, user creation, code issuance, full and pedestrian operations and logout. Policy tests use a stub verifier.
 - [x] Implemented configurable sessions, invalidation, CSRF, persistent throttling and per-account auditing. Preserved simulated motion and offline controls.
-- [ ] v0.3.1 invitation links, QR PNG, sharing, invitation management and SMTP delivery remain pending.
+- [x] Invitation and SMTP implementation tracked below. Physical validation pending.
 - [ ] v0.3.2 real-device and installed PWA checks on iOS, Android and Windows, recovery rehearsal, private network checks and security review remain pending.
 - [ ] Deployment, HA integration and migration remain unapproved.
+
+## v0.3.1 simulator
+
+- [x] Individual gate verification switch with administrator reauthentication and session invalidation. New UI accounts default off. Existing accounts retain verification. Mandatory login and sensitive-action verification remain.
+- [x] Grouped account navigation, role radios, expiry layout, per-user permissions, stable dashboard name and confirmed destructive key removal.
+- [x] Single-use registration link, code and QR, copy and native sharing with PNG fallback, pending invitation list, regeneration and cancellation.
+- [x] Optional server-controlled SMTP transport, sender and enable controls, test mail, formatted invitations, relay status and resend. Transport tests use mocks.
+- [ ] Verify live SMTP with authorized recipients, private DNS and proxy restrictions, native sharing, passkey prompts and screen fit on real devices. Recheck stale PWA login pages after cookie expiry.
+- [ ] Live HA control, production migration and deployment remain outside this change.

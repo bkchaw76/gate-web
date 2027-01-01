@@ -73,7 +73,7 @@ function draw(s, latency) {
     $("btnPedestrian").disabled = state !== "closed";
     $("btnClose").disabled = state !== "open";
   }
-  $("profile").textContent = s.name || "Account";
+  if (s.name) $("profile").textContent = s.name;
   for (const [op, id] of Object.entries(buttons))
     if (!s.allowed?.includes(op)) $(id).disabled = true;
   previous = state;

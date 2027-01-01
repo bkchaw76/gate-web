@@ -82,7 +82,9 @@ with tempfile.TemporaryDirectory() as tmp:
                     "request",
                     lambda req: (
                         external.append(req.url)
-                        if not req.url.startswith(f"https://{server.host}/")
+                        if not req.url.startswith(
+                            (f"https://{server.host}/", f"blob:https://{server.host}/")
+                        )
                         else None
                     ),
                 )
@@ -93,7 +95,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 )
                 dev = ctx.new_cdp_session(page)
                 dev.send("WebAuthn.enable")
-                dev.send(
+                auth = dev.send(
                     "WebAuthn.addVirtualAuthenticator",
                     {
                         "options": {
@@ -121,6 +123,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 ]:
                     page.locator("#" + button).click()
                     page.locator("#statusBadge", has_text="OPENING").wait_for()
+                    assert page.locator("#profile").inner_text() == "Owner"
                     assert (
                         page.locator("#hingeRight").evaluate("(el)=>el.style.transform")
                         == "rotateY(-85deg)"
@@ -137,16 +140,23 @@ with tempfile.TemporaryDirectory() as tmp:
                     clock[0] += 6
                     page.locator("#btnOpen:enabled").wait_for()
                 page.locator("#profile").click()
+                page.get_by_text("User management", exact=True).click()
                 page.get_by_text("Add user", exact=True).click()
                 page.get_by_label("Name", exact=True).fill("Resident " + name)
-                page.locator("select").first.select_option("resident")
+                page.get_by_role("radio", name="Resident").check()
                 page.get_by_role("button", name="Create account").click()
                 page.get_by_text("Resident " + name + " · resident", exact=True).click()
-                page.locator("details[open]").get_by_text(
-                    "New registration code"
-                ).click()
-                page.locator("#notice input").wait_for()
-                assert len(page.locator("#notice input").input_value()) == 32
+                page.get_by_text("Generate registration link and QR").click()
+                link = page.get_by_label("Registration link", exact=True)
+                link.wait_for()
+                fragment = link.input_value().split("#")[1]
+                assert page.evaluate(
+                    "document.documentElement.scrollWidth <= innerWidth"
+                )
+                assert link.input_value().endswith(
+                    "#register=" + page.get_by_label("One-time code").input_value()
+                )
+                page.locator("section img").evaluate("img=>img.decode()")
                 page.get_by_text("← Gate dashboard").click()
                 page.locator("#btnOpen:enabled").wait_for()
                 assert page.locator("#btnStop").is_disabled()
@@ -155,6 +165,29 @@ with tempfile.TemporaryDirectory() as tmp:
                 )
                 page.get_by_role("button", name="Sign out").click()
                 page.get_by_role("button", name="Sign in with a passkey").wait_for()
+                dev.send("WebAuthn.clearCredentials", auth)
+                page.goto(f"https://{server.host}/account")
+                page.goto(f"https://{server.host}/#" + fragment)
+                page.locator("#register").click()
+                page.get_by_text("Passkey created.", exact=False).wait_for()
+                page.locator("#signin").click()
+                page.locator("#btnOpen:enabled").wait_for()
+                assert page.locator("#profile").inner_text() == "Resident " + name
+                dev.send("WebAuthn.setUserVerified", {**auth, "isUserVerified": False})
+                for selector, status in [
+                    ("#btnOpen", "OPENING"),
+                    ("#btnClose", "CLOSING"),
+                    ("#btnPedestrian", "OPENING"),
+                    ("#btnClose", "CLOSING"),
+                ]:
+                    page.locator(selector).click()
+                    page.locator("#statusBadge", has_text=status).wait_for()
+                    assert page.locator("#profile").inner_text() == "Resident " + name
+                    clock[0] += 6
+                page.locator("#btnOpen:enabled").wait_for()
+                page.locator("#profile").click()
+                page.get_by_text("My passkeys", exact=True).wait_for()
+                assert page.locator(".nav").count() == 1
                 assert not errors, errors
                 assert not external, external
                 ctx.close()

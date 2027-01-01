@@ -1,4 +1,4 @@
-"""Gate Web 0.3.0: isolated simulation server; no live actuation path."""
+"""Gate Web 0.3.1: isolated simulation server; no live actuation path."""
 
 import argparse
 import contextlib
@@ -17,6 +17,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import invitations
 import accounts
 from passkeys import Passkeys
 
@@ -55,6 +56,20 @@ class Store:
             INSERT OR IGNORE INTO gate VALUES(1,'closed','full',0,NULL,0);
             """)
             accounts.initialize(db)
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS mail_config(id INTEGER PRIMARY KEY, enabled INTEGER, sender TEXT);
+                INSERT OR IGNORE INTO mail_config VALUES(1,0,'');
+                CREATE TABLE IF NOT EXISTS invite_info(uid TEXT PRIMARY KEY,recipient TEXT,status TEXT,delivery TEXT);
+                CREATE TRIGGER IF NOT EXISTS clear_invite AFTER DELETE ON codes BEGIN
+                    DELETE FROM invite_info WHERE uid=old.uid;
+                END;
+            """)
+            if "verify_gate" not in {
+                r[1] for r in db.execute("PRAGMA table_info(accounts)")
+            }:
+                db.execute(
+                    "ALTER TABLE accounts ADD COLUMN verify_gate INTEGER NOT NULL DEFAULT 1"
+                )
             if "permissions" not in {
                 r[1] for r in db.execute("pragma table_info(accounts)")
             }:
@@ -213,6 +228,15 @@ class Store:
                         )
                     )
                 if admin:
+                    result["smtp"] = invitations.settings(db)
+                    result["pending"] = [
+                        dict(r)
+                        for r in db.execute(
+                            """SELECT c.uid,c.expires,i.recipient,i.status FROM codes c
+                         JOIN invite_info i ON i.uid=c.uid WHERE c.expires>?""",
+                            (self.clock(),),
+                        )
+                    ]
                     result["policy"] = dict(
                         db.execute("SELECT * FROM policy").fetchone()
                     )
@@ -242,7 +266,17 @@ class Store:
                     if not accounts.permits(a, op):
                         raise GateError(403, "Permission denied")
                     self.check_action(db, op, self.state(db), a["id"])
-                elif op not in ("issue", "revoke", "create", "edit", "policy") or (
+                elif op not in (
+                    "issue",
+                    "revoke",
+                    "create",
+                    "edit",
+                    "policy",
+                    "cancel",
+                    "mail",
+                    "testmail",
+                    "resend",
+                ) or (
                     a["role"] != "admin"
                     and (op not in ("issue", "revoke") or data.get("uid") != a["id"])
                 ):
@@ -262,6 +296,8 @@ class Store:
                 self.clock() + (30 if op in ACTIONS else 60),
             ),
         )
+        if a and op in ACTIONS and not a["verify_gate"]:
+            return {"ticket": challenge.hex()}
         return {"options": json.loads(opts)}
 
     def ids(self, db, uid):
@@ -341,6 +377,13 @@ class Store:
             self.audit(db, op, "accepted", uid)
             return {"_session": raw}
         if op in ACTIONS:
+            return self.command(db, u, op)
+        return self.manage(db, u, op, data)
+
+    def command(self, db, u, op):
+        uid = u["id"]
+        now = self.clock()
+        if op in ACTIONS:
             if not accounts.permits(u, op):
                 raise GateError(403, "Permission denied")
             state = self.state(db)
@@ -359,9 +402,11 @@ class Store:
             )
             self.audit(db, op, "simulated_accepted", uid)
             return dict(
-                self.state(db), allowed=[x for x in ACTIONS if accounts.permits(u, x)]
+                self.state(db),
+                name=u["name"],
+                allowed=[x for x in ACTIONS if accounts.permits(u, x)],
             )
-        return self.manage(db, u, op, data)
+        raise GateError(403, "Unknown command")
 
     def manage(self, db, a, op, d):
         uid = d.get("uid")
@@ -402,11 +447,51 @@ class Store:
                 "UPDATE accounts SET role=?,expires=?,permissions=?,enabled=? WHERE id=?",
                 (role, expires, ",".join(sorted(set(allowed))), d["enabled"], uid),
             )
+            verify = d.get("verify_gate", False if op == "create" else None)
+            if verify is not None:
+                if type(verify) is not bool:
+                    raise ValueError()
+                db.execute(
+                    "UPDATE accounts SET verify_gate=? WHERE id=?", (verify, uid)
+                )
             self.invalidate(db, uid)
-        elif op == "issue":
+        elif op == "mail":
+            invitations.configure(db, d)
+            uid = "SMTP settings"
+        elif op == "testmail":
+            result["_mail"] = invitations.job(db, d["recipient"], actor)
+            uid = "SMTP test"
+        elif op == "cancel":
+            if not db.execute(
+                "DELETE FROM codes WHERE uid=? AND issuer!='console'", (uid,)
+            ).rowcount:
+                raise ValueError()
+        elif op in ("issue", "resend"):
             if not accounts.active_account(db, uid, self.clock()):
                 raise GateError(400, "Account disabled or expired")
-            result = self.issue(db, uid, actor)
+            user = accounts.active_account(db, uid, self.clock())
+            recipient = d.get("recipient", "")
+            if op == "resend":
+                old = db.execute(
+                    "SELECT recipient FROM invite_info WHERE uid=?", (uid,)
+                ).fetchone()
+                if not old:
+                    raise ValueError()
+                recipient = old[0]
+            if recipient and a["role"] != "admin":
+                raise GateError(403, "Administrator required")
+            code = self.issue(db, uid, actor)["code"]
+            result = invitations.invitation(HOST, code)
+            delivery = None
+            if recipient:
+                result["_mail"] = invitations.job(
+                    db, recipient, actor, user, result["url"]
+                )
+                delivery = result["_mail"][3]
+            db.execute(
+                "INSERT OR REPLACE INTO invite_info VALUES(?,?,?,?)",
+                (uid, recipient, "sending" if delivery else "manual sharing", delivery),
+            )
         elif op == "revoke":
             if not db.execute(
                 "UPDATE account_credentials SET revoked=? WHERE account_id=? AND hex(id)=? AND revoked IS NULL",
@@ -470,7 +555,14 @@ class Store:
                 if not proof:
                     raise GateError(403, "Missing or expired verification")
                 event = proof["op"]
-                result = self.finish(db, a, proof, data["credential"])
+                if a and event in ACTIONS and not a["verify_gate"]:
+                    if not hmac.compare_digest(
+                        proof["challenge"], data.get("ticket", "")
+                    ):
+                        raise GateError(403, "Invalid command challenge")
+                    result = self.command(db, a, event)
+                else:
+                    result = self.finish(db, a, proof, data["credential"])
                 if a:
                     db.execute(
                         "UPDATE account_sessions SET active=? WHERE id=?",
@@ -539,7 +631,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Strict-Transport-Security", "max-age=31536000")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
         )
         for c in cookies:
             self.send_header("Set-Cookie", c)
@@ -658,6 +750,17 @@ class Handler(BaseHTTPRequestHandler):
                     route,
                     data,
                 )
+                # SMTP happens after the transaction, never while holding the gate lock.
+                if "_mail" in result:
+                    job = result.pop("_mail")
+                    status = invitations.deliver(job)
+                    with self.server.store.tx() as db:
+                        db.execute(
+                            "UPDATE invite_info SET status=? WHERE delivery=?",
+                            (status, job[3]),
+                        )
+                        self.server.store.audit(db, "smtp", status, job[2])
+                    result["delivery"] = status
                 cookies = []
                 if "_session" in result:
                     cookies = [

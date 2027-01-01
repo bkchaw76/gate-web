@@ -92,6 +92,7 @@ class SecurityRegression(unittest.TestCase):
             "create",
             name="Visitor",
             role="guest",
+            verify_gate=True,
             enabled=True,
             allowed=[],
         )
@@ -134,6 +135,7 @@ class SecurityRegression(unittest.TestCase):
     def test_guest(self):
         data = dict(
             role="guest",
+            verify_gate=True,
             enabled=True,
             allowed=["open_pedestrian"],
             expires=self.now + 120,
@@ -224,3 +226,93 @@ class SecurityRegression(unittest.TestCase):
         for _ in range(2):
             self.deny(403, self.call, "finish", self.cred(b"one"))
         self.assertEqual(self.store.snapshot(self.raw)["state"], "closed")
+
+    def test_per_user_ticket(self):
+        self.run_op(
+            "create",
+            name="Resident",
+            role="resident",
+            enabled=True,
+            allowed=["open_full"],
+        )
+        u = next(
+            u
+            for u in self.store.snapshot(self.raw, True)["users"]
+            if u["name"] == "Resident"
+        )
+        self.assertFalse(u["verify_gate"])
+        uid = u["id"]
+        self.register(self.run_op("issue", uid=uid)["code"], b"other")
+        other = self.login(b"other", uid)
+        self.deny(403, self.call, "begin", {"op": "open_pedestrian"}, other)
+        self.assertIn("options", self.call("begin", {"op": "open_full"}))
+        ticket = self.call("begin", {"op": "open_full"}, other)
+        self.assertIn("ticket", ticket)
+        self.deny(400, self.call, "finish", ticket)
+        self.deny(403, self.call, "finish", {"ticket": "bad"}, other)
+        self.deny(403, self.call, "finish", ticket, other)
+        ticket = self.call("begin", {"op": "open_full"}, other)
+        self.assertEqual(
+            self.call("finish", dict(ticket, op="close"), other)["name"], "Resident"
+        )
+        self.deny(403, self.call, "finish", ticket, other)
+        self.assertIn("options", self.call("begin", dict(op="issue", uid=uid), other))
+        for op in ("edit", "cancel", "resend", "mail", "testmail"):
+            self.deny(403, self.call, "begin", dict(op=op, uid=uid), other)
+        self.run_op(
+            "edit",
+            uid=uid,
+            role="resident",
+            enabled=True,
+            verify_gate=True,
+            allowed=["close"],
+        )
+        self.deny(401, self.store.snapshot, other)
+        self.now += 7
+        other = self.login(b"other", uid)
+        self.assertIn("options", self.call("begin", {"op": "close"}, other))
+
+    def test_invites(self):
+        first = self.run_op("issue", uid=self.uid)
+        self.assertTrue(first["url"].endswith("#register=" + first["code"]))
+        self.assertTrue(base64.b64decode(first["qr"]).startswith(b"\x89PNG"))
+        self.assertNotIn(first["code"], json.dumps(self.store.snapshot(self.raw, True)))
+        second = self.run_op("resend", uid=self.uid)
+        self.deny(403, self.register, first["code"], b"old")
+        self.run_op("cancel", uid=self.uid)
+        self.deny(403, self.register, second["code"], b"old")
+        self.assertEqual(self.store.snapshot(self.raw, True)["pending"], [])
+
+    def test_smtp(self):
+        import invitations, os
+        from unittest.mock import patch
+
+        with patch.dict(
+            os.environ,
+            {
+                "GATE_SMTP_HOST": "mail.invalid",
+                "GATE_SMTP_PORT": "587",
+                "GATE_SMTP_USER": "",
+            },
+        ):
+            self.run_op("mail", sender="sender@example.org", enabled=True)
+            self.deny(
+                400,
+                self.run_op,
+                "testmail",
+                recipient="a@example.org\nBcc:x@example.org",
+            )
+            result = self.run_op("issue", uid=self.uid, recipient="user@example.org")
+            job = result["_mail"]
+            self.assertIn(result["url"], job[1].get_body(("plain",)).get_content())
+            with patch("invitations.smtplib.SMTP") as client:
+                self.assertEqual(invitations.deliver(job), "accepted by SMTP")
+                smtp = client.return_value.__enter__.return_value
+                smtp.starttls.assert_called_once()
+                smtp.send_message.assert_called_once()
+                smtp.starttls.side_effect = OSError()
+                self.assertIn("failed", invitations.deliver(job))
+                smtp.send_message.assert_called_once()
+            self.assertNotEqual(
+                self.run_op("resend", uid=self.uid)["code"], result["code"]
+            )
