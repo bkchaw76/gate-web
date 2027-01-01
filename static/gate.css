@@ -106,3 +106,6 @@ body:has(.dashboard-footer) #logout {padding:0 2px;font-size:12px;}
 #haDot[data-connection=connecting]{background:#d97706}
 #haDot[data-connection=disconnected]{background:#dc2626}
 @media(max-width:350px){body:has(.dashboard-footer) .dashboard-footer{column-gap:7px}#connQuality,#haQuality{font-size:11px}}
+
+/* JS anchors the footer to the visual viewport; keep CSS fallback safe. */
+body:has(.dashboard-footer) .dashboard-footer {padding-bottom:max(8px,env(safe-area-inset-bottom,0px));}
