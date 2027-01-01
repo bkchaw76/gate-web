@@ -93,3 +93,5 @@ body:has(.dashboard-footer) #logout {min-height:44px}
 #gateSummary {text-transform:none}
 body:has(#landing) #connQuality {margin:0}
 @media(max-width:350px){.device>svg{display:none}}
+
+#connDot[data-connection=connecting]{background:#d97706}#connDot[data-connection=disconnected]{background:#dc2626}

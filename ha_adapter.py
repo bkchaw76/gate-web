@@ -1,6 +1,7 @@
 """Backend-only Home Assistant observer. No service or write routes."""
 import http.client
 import json
+import logging
 import re
 import ssl
 import threading
@@ -20,6 +21,10 @@ FULL, PED, OPENED, LOCK, STATUS = ENTITIES
 COVERS = ("closed", "opening", "open", "closing")
 MAX_AGE = 6
 SG = timezone(timedelta(hours=8))
+
+
+class HAReadError(ValueError):
+    pass
 
 
 class HAReadClient:
@@ -54,7 +59,7 @@ class HAReadClient:
                     conn.request("GET", path, headers=headers)
                     with conn.getresponse() as response:
                         if response.status != 200:
-                            raise ValueError("HA read rejected")
+                            raise HAReadError("authentication" if response.status == 401 else "permission" if response.status == 403 else "entity missing" if response.status == 404 else "HTTP rejection")
                         raw = response.read(65537)
                         if len(raw) > 65536:
                             raise ValueError("Oversized HA response")
@@ -100,6 +105,7 @@ class Observer:
         self.client = client
         self.clock = clock
         self._latest = (0, {})
+        self._health = ("connecting", None)
         self._wake = threading.Event()
 
     def read(self):
@@ -107,15 +113,29 @@ class Observer:
         started, sample = self._latest
         return sample if self.clock() - started < MAX_AGE else {}
 
+    def health(self):
+        started, sample = self._latest
+        state, latency = self._health
+        if sample and self.clock() - started >= MAX_AGE:
+            return {"state": "disconnected", "latency_ms": None}
+        return {"state": state, "latency_ms": latency}
+
     def refresh(self):
         started = self.clock()
         try:
             sample = self.client.snapshot()
-        except Exception:
-            # Never expose transport exceptions, headers or response bodies.
+        except Exception as exc:
             sample = {}
-        self._latest = started, sample
-        return bool(sample) and self.clock() - started < MAX_AGE
+            reason = (str(exc) if isinstance(exc, HAReadError) else
+                      "TLS" if isinstance(exc, ssl.SSLError) else
+                      "timeout" if isinstance(exc, TimeoutError) else
+                      "transport or invalid response")
+            logging.warning("HA observer: %s", reason)
+        elapsed = self.clock() - started
+        ok = bool(sample) and elapsed < MAX_AGE
+        self._latest = started, sample if ok else {}
+        self._health = ("connected", round(elapsed * 1000)) if ok else ("disconnected", None)
+        return ok
 
     def run(self):
         delay = 2
@@ -130,7 +150,7 @@ def configured_observer(env):
     mode = env.get("GATE_MODE", "simulation")
     if "HA_TOKEN" in env:
         raise ValueError("Inline tokens forbidden")
-    if mode == "simulation" and not ({"HA_ORIGIN", "HA_TOKEN_FILE"} & env.keys()):
+    if mode == "simulation":
         return None
     if mode != "ha_readonly" or env.get("HA_TOKEN_FILE") != "/run/secrets/ha_token":
         raise ValueError("Invalid mode or secret path")

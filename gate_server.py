@@ -268,6 +268,8 @@ class Store:
             )
             if self.observer is not None:
                 sample = self.observer.read() if result["allowed"] or a["allow_door"] else {}
+                if result["allowed"] or a["allow_door"]:
+                    result["ha_connection"] = self.observer.health()
                 if result["allowed"]:
                     result.update(ha_adapter.gate_view(sample))
                 if a["allow_door"]:

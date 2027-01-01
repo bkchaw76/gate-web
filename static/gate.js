@@ -35,6 +35,7 @@ function disconnected() {
   $("lastOpenedLabel").textContent = "Gate position unverified";
   }
   $("connDot").dataset.online = "false";
+  $("connDot").dataset.connection = "disconnected";
   $("connText").textContent = "Disconnected";
   $("feedback").textContent = "Connection lost — controls disabled";
   document.body.classList.add("gate-unverified");
@@ -56,11 +57,13 @@ function draw(s, latency) {
   current = s;
   verifiedAt = Date.now();
   needsRefresh = false;
-  const unavailable = readonly && (($("btnOpen") && !valid) ||
-    ($("unlock") && !["locked", "unlocked"].includes(s.door?.state)));
-  $("connDot").dataset.online = String(!unavailable);
-  const source = !readonly ? "Simulator" : unavailable ? "HA unavailable" : "HA read-only";
-  $("connText").textContent = source + " · " + latency + " ms";
+  const health = s.ha_connection;
+  const connection = readonly ? (health?.state || "connecting") : "connected";
+  $("connDot").dataset.online = String(connection === "connected");
+  $("connDot").dataset.connection = connection;
+  $("connText").textContent = !readonly ? "Simulator · " + latency + " ms" :
+    connection === "connected" ? "HA connected · " + health.latency_ms + " ms" :
+    connection === "connecting" ? "HA connecting…" : "HA disconnected";
   if (readonly) disable();
   if ($("landing")) {
     $("welcome").textContent = s.name;
