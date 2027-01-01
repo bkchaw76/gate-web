@@ -11,6 +11,9 @@ const context=vm.createContext({document:{body:{classList:{add(){},remove(){},co
 context.verifyAccess=async(data,csrf)=>context.fetch('/api/finish',{headers:{'X-CSRF-Token':csrf},body:JSON.stringify({action:data.op})}).then(r=>r.json());
 vm.runInContext(fs.readFileSync('static/gate.js','utf8'),context);
 const run=(s)=>vm.runInContext(s,context);
+for (const [state,mode,label] of [['closed','full','Closed'],['open','full','Fully open'],['open','pedestrian','Pedestrian open'],['opening','full','Opening…'],['opening','pedestrian','Opening…'],['closing','full','Closing…'],['unknown','full','Unavailable']]) {
+ assert.equal(run('gateSummary('+JSON.stringify({state,gate_mode:mode})+')'),label);
+}
 (async()=>{
  await run('poll()');assert.equal(elems.btnOpen.disabled,false);assert.equal(elems.btnClose.disabled,true);
  for(let i=0;i<3;i++){

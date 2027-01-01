@@ -1,4 +1,4 @@
-# Gate Web v0.4.0-dev.2
+# Gate Web v0.4.0-dev.3
 
 Home Access simulator. In Account access → User management, enable Allow front door unlock for an individual user. Sign in again after permission changes. Gate-only users keep the original dashboard. Every simulated unlock requires its own passkey. Use Front door simulation to select an outcome or reset unknown status. LAN and WireGuard restrictions depend on the trusted proxy ACL described below.
 

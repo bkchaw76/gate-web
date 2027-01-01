@@ -79,9 +79,17 @@ body:has(#landing):not(.show-gate) > div, body.show-gate #landing {display:none}
 .device button:disabled {opacity:.45}
 .device :is(a,button:enabled):active {background:#316dc1!important;color:white!important}
 #landing small {display:block;text-align:center;margin-top:20px;color:#587069}
-body:has(#landing):not(.show-gate) .dashboard-footer {
-  position:fixed;inset:auto 0 0;display:flex;align-items:center;justify-content:space-between;
-  width:min(100%,520px);margin:auto;background:#f7f9fc;padding:12px 20px max(14px,env(safe-area-inset-bottom));
+/* One footer layout and bottom anchor for both dashboards. */
+body:has(.dashboard-footer) { padding-bottom:calc(76px + env(safe-area-inset-bottom)); }
+body:has(.dashboard-footer) .dashboard-footer {
+  position:fixed;inset:auto 0 0;display:flex;align-items:center;justify-content:center;
+  flex-wrap:wrap;column-gap:18px;width:100%;margin:0;background:#f7f9fc;
+  padding:8px 16px max(24px,env(safe-area-inset-bottom));z-index:2;
 }
+body:has(.dashboard-footer) #connQuality {margin:0;padding:0}
+body:has(.dashboard-footer) #logout {min-height:44px}
+.gate-heading {width:100%}
+.gate-heading .home-back {display:block;text-align:left;width:100%;margin-bottom:4px}
+#gateSummary {text-transform:none}
 body:has(#landing) #connQuality {margin:0}
 @media(max-width:350px){.device>svg{display:none}}

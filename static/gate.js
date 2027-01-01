@@ -28,7 +28,7 @@ function disconnected() {
   csrf = "";
   disable();
   if ($("doorState")) $("doorState").textContent = "Unknown";
-  if ($("gateSummary")) $("gateSummary").textContent = "Unknown";
+  if ($("gateSummary")) $("gateSummary").textContent = "Unavailable";
   if ($("statusBadge")) {
   $("statusBadge").textContent = "UNKNOWN";
   $("statusBadge").dataset.state = "unknown";
@@ -38,6 +38,10 @@ function disconnected() {
   $("connText").textContent = "Disconnected";
   $("feedback").textContent = "Connection lost — controls disabled";
   document.body.classList.add("gate-unverified");
+}
+function gateSummary(s) {
+  if (s.state === "open") return s.gate_mode === "pedestrian" ? "Pedestrian open" : "Fully open";
+  return ({closed:"Closed", opening:"Opening…", closing:"Closing…"})[s.state] || "Unavailable";
 }
 function draw(s, latency) {
   if ($("btnOpen") && !["closed", "open", "opening", "closing"].includes(s.state)) {
@@ -54,7 +58,7 @@ function draw(s, latency) {
     $("welcome").textContent = s.name;
     if ($("gateSummary")) {
       $("homeGate").textContent = s.gate?.name || $("gateName").textContent;
-      $("gateSummary").textContent = s.state;
+      $("gateSummary").textContent = gateSummary(s);
     }
     if ($("unlock") && s.door) {
       const door = s.door;
