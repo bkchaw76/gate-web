@@ -11,7 +11,9 @@ let csrf = "",
   current = null,
   previous = null,
   timer,
-  polling = false,
+  polling = null,
+  resumeAt = null,
+  suspendedAt = null,
   generation = 0,
   needsRefresh = true;
 function disable() {
@@ -94,12 +96,12 @@ function draw(s, latency) {
     if (!s.allowed?.includes(op)) $(id).disabled = true;
   previous = state;
 }
-async function api(path, data) {
+async function api(path, data, signal) {
   const t = performance.now();
   const options = {
     cache: "no-store",
     credentials: "same-origin",
-    signal: AbortSignal.timeout(4500),
+    signal: signal || AbortSignal.timeout(4500),
   };
   if (data !== undefined) {
     options.method = "POST";
@@ -120,18 +122,28 @@ async function api(path, data) {
 }
 async function poll() {
   if (busy || polling || document.hidden) return;
-  polling = true;
+  const request = new AbortController();
+  polling = request;
+  const timeout = setTimeout(() => request.abort(), 4500);
   const g = generation;
+  const started = performance.now();
   try {
-    const [s, ms] = await api("/api/state");
+    const [s, ms] = await api("/api/state", undefined, request.signal);
     if (busy || g !== generation) return;
     csrf = s.csrf;
     draw(s, ms);
+    if (resumeAt !== null) {
+      console.info('[gate-resume] verified', { requestMs: ms, resumeMs: Math.round(performance.now() - resumeAt), pollMs: Math.round(performance.now() - started) });
+      resumeAt = null;
+    }
   } catch (e) {
     if (busy || g !== generation) return;
+    if (resumeAt !== null) console.info('[gate-resume] refresh failed', { elapsedMs: Math.round(performance.now() - resumeAt) });
+    resumeAt = null;
     disconnected();
   } finally {
-    polling = false;
+    clearTimeout(timeout);
+    if (polling === request) polling = null;
   }
 }
 window.addEventListener("gate-return", () => {
@@ -182,11 +194,19 @@ window.addEventListener("offline", disconnected);
 window.addEventListener("online", () => poll());
 function suspend() {
   if (!busy) generation++;
+  if (polling) { polling.abort(); polling = null; }
+  suspendedAt = Date.now();
   needsRefresh = true;
   clearInterval(timer);
 }
 function resume() {
+  if (document.hidden) return;
   clearInterval(timer);
+  if (suspendedAt !== null) {
+    resumeAt = performance.now();
+    console.info('[gate-resume] foreground', { hiddenMs: Date.now() - suspendedAt, statusAgeMs: Date.now() - verifiedAt, busy });
+    suspendedAt = null;
+  }
   if (!current || Date.now() - verifiedAt > 4500 || navigator.onLine === false) disable();
   poll();
   timer = setInterval(poll, 1000);

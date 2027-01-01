@@ -290,3 +290,12 @@ body#publicAccess .login summary {
   body#publicAccess { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
   body#publicAccess .login { margin-bottom: clamp(0px, 10dvh, 100px); }
 }
+
+/* Native iOS tap highlight covers the rectangular button hit area. */
+button { -webkit-tap-highlight-color: transparent; }
+:is(#btnOpen, #btnPedestrian, #btnClose):not(:disabled):active > div {
+  filter: brightness(0.9);
+  transform: scale(0.95);
+}
+:is(.accessPage, #accountPanel) button:not(:disabled):active,
+#logout:not(:disabled):active { filter: brightness(0.9); }

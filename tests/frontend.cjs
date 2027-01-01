@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const ids=['gateName','gateLocation','profile','btnOpen','btnPedestrian','btnClose','btnStop','statusBadge','hingeLeft','hingeRight','gateLeft','gateRight','lastOpenedLabel','connDot','connText','feedback','logout'];
 const elems=Object.fromEntries(ids.map(id=>[id,{disabled:true,style:{},dataset:{},classList:{add(){},remove(){}},getBoundingClientRect(){},addEventListener(){}}]));
 let state={allowed:['open_full','open_pedestrian','close'],state:'closed',gate_mode:'full',cooldown:false,csrf:'test',simulation:true}, requests=[], error=false;
-const context=vm.createContext({document:{body:{classList:{add(){},remove(){},contains(){return false}}},getElementById:id=>elems[id]},window:{addEventListener(){}},navigator:{},location:{replace(){}},performance,AbortSignal,setInterval,clearInterval,console,
+const context=vm.createContext({document:{body:{classList:{add(){},remove(){},contains(){return false}}},getElementById:id=>elems[id]},window:{addEventListener(){}},navigator:{},location:{replace(){}},performance,AbortSignal,AbortController,setTimeout,clearTimeout,setInterval,clearInterval,console,
   fetch:async(path,options)=>{requests.push([path,options]);if(error)throw new Error('offline');let data=options.body?JSON.parse(options.body):null;
     if(path==='/api/finish'){state={...state,state:data.action==='close'?'closing':'opening',gate_mode:data.action==='open_pedestrian'?'pedestrian':data.action==='open_full'?'full':state.gate_mode};}
     return {ok:true,json:async()=>state};}});
