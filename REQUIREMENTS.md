@@ -26,3 +26,11 @@ All requirements must be tracked as implemented, tested or pending for each rele
 ## v0.2.5
 - [ ] Disable double-tap and pinch zoom on login and dashboard, including disabled controls; preserve scrolling and prevent input focus zoom. Verify on iPhone and Android; browser accessibility overrides may apply.
 - [ ] Investigate earlier unexpected simulated closure using read-only audit records; controlled offline Close test retained OPEN after re-login.
+
+## v0.3.0 — approved platform policy
+- Full gate operation and administration on iOS, Android and Windows, subject to server-enforced role permissions. No platform-based gate restriction. Windows Hello PIN or biometrics supported via WebAuthn.
+- Use an established WebAuthn verification library; require user verification, exact origin and RP ID, expiring single-use challenges, credential ownership checks and secure administrator bootstrap/recovery.
+- Preserve existing simulator UI, offline protections and zoom behavior. LAN, VLAN and WireGuard access intended; public access blocked.
+- v0.3.0: authentication, users, roles, credentials, sessions, audit and recovery. v0.3.1: invitation and SMTP features. v0.3.2: cross-platform security validation.
+- iPhone v0.2.5 zoom tests passed per owner. Earlier closure likely intentional per owner; audit investigation deferred, not independently resolved. Android and final network verification pending.
+- Do not deploy unfinished authentication changes or enable live HA commands. Keep production untouched.
