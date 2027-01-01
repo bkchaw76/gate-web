@@ -275,35 +275,3 @@ document.addEventListener?.("visibilitychange", () =>
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 
-// Anchor to the visible viewport, including iOS standalone viewport changes.
-(function anchorFooter() {
-  const footer = document.querySelector(".dashboard-footer");
-  if (!footer) return;
-  const viewport = window.visualViewport;
-  let frame = 0;
-  function update() {
-    frame = 0;
-    const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
-    if (!Number.isFinite(bottom) || bottom <= 0) return;
-    const height = footer.getBoundingClientRect().height;
-    if (!height) return;
-    footer.style.top = Math.round(bottom - height) + "px";
-    footer.style.bottom = "auto";
-  }
-  function schedule() {
-    if (!frame) frame = requestAnimationFrame(update);
-  }
-  function settle() {
-    schedule();
-    [100, 300, 700].forEach(ms => setTimeout(schedule, ms));
-  }
-  viewport?.addEventListener("resize", schedule);
-  viewport?.addEventListener("scroll", schedule);
-  window.addEventListener("resize", settle);
-  window.addEventListener("orientationchange", settle);
-  window.addEventListener("pageshow", settle);
-  window.addEventListener("gate-return", settle);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) settle(); });
-  if (typeof ResizeObserver !== "undefined") new ResizeObserver(schedule).observe(footer);
-  settle();
-})();

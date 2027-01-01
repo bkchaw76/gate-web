@@ -107,5 +107,23 @@ body:has(.dashboard-footer) #logout {padding:0 2px;font-size:12px;}
 #haDot[data-connection=disconnected]{background:#dc2626}
 @media(max-width:350px){body:has(.dashboard-footer) .dashboard-footer{column-gap:7px}#connQuality,#haQuality{font-size:11px}}
 
-/* JS anchors the footer to the visual viewport; keep CSS fallback safe. */
-body:has(.dashboard-footer) .dashboard-footer {padding-bottom:max(8px,env(safe-area-inset-bottom,0px));}
+
+/* Natural document-flow footer: no fixed coordinates or viewport JS. */
+body:has(.dashboard-footer) {
+  min-height:100vh;min-height:100dvh;
+  padding-bottom:0;
+}
+body:has(#landing):not(.show-gate) {
+  padding-bottom:0;
+  justify-content:flex-start;
+}
+body:has(#landing):not(.show-gate) #landing {
+  margin-top:auto;margin-bottom:auto;
+}
+body:has(#landing):not(.show-gate) #feedback:empty {display:none}
+body:has(.dashboard-footer) .dashboard-footer {
+  position:static;inset:auto;flex-shrink:0;
+  margin-top:auto;
+  padding:0 8px max(8px,env(safe-area-inset-bottom,0px));
+  width:100%;
+}
