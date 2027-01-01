@@ -6,11 +6,19 @@ services:
     ports:
       - "192.168.8.8:8095:80"
     environment:
-      GATE_MODE: simulation
+      GATE_MODE: ${GATE_MODE:-simulation}
+      HA_ORIGIN: ${HA_ORIGIN:-}
+      HA_TOKEN_FILE: /run/secrets/ha_token
       GATE_HOST: gate-test.jdemak.com
       GATE_TRUSTED_PROXY: 192.168.8.24
     volumes:
       - gate_test_data:/data
+      - type: bind
+        source: ${HA_TOKEN_SOURCE:-/dev/null}
+        target: /run/secrets/ha_token
+        read_only: true
+        bind:
+          create_host_path: false
     read_only: true
     security_opt:
       - no-new-privileges:true
