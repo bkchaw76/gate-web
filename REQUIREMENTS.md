@@ -67,3 +67,10 @@ All requirements must be tracked as implemented, tested or pending for each rele
 - [x] Admin verification window with fixed expiry and session binding. Protected deletion preserves attribution and revokes access.
 - [x] SMTP mode safeguards and foreground revalidation. Automated verification covers simulated lifecycle events and Chromium virtual passkeys.
 - [ ] Confirm repeated app switching on physical iOS, Android and Windows Hello, including genuine session expiry. No live actuation or deployment.
+
+## v0.3.4 simulator
+
+- [x] Centred sign-in card with shield, full-width fingerprint button and secondary manual registration.
+- [x] Persistent administrator gate name and optional public location, fresh passkey verification and audit event.
+- [x] Consistent identity on sign-in, dashboard, invitation registration and both email formats. Default location blank.
+- [ ] Physical device layout verification and live invitation formatting after an approved test upgrade.

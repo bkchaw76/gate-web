@@ -150,7 +150,7 @@ class SecurityRegression(unittest.TestCase):
         self.register(code, b"guest")
         raw = self.login(b"guest", uid)
         self.assertNotIn("audit", self.store.snapshot(raw, True))
-        for op in ("open_full", "close", "create", "policy", "edit"):
+        for op in ("open_full", "close", "create", "policy", "edit", "gate_settings"):
             self.deny(403, self.run_op, op, raw, b"guest")
         self.deny(403, self.run_op, "open_pedestrian", raw, b"one")
         self.run_op("open_pedestrian", raw, b"guest")
@@ -466,3 +466,46 @@ class SecurityRegression(unittest.TestCase):
         self.deny(400, self.run_op, "mail", tls="implicit", **config)
         self.run_op("mail", tls="starttls", **config)
         self.assertEqual(self.store.snapshot(self.raw, True)["smtp"]["tls"], "starttls")
+
+    def test_gate_identity(self):
+        import invitations
+
+        self.assertEqual(
+            self.store.snapshot(self.raw)["gate"],
+            dict(name="Driveway Gate", location=""),
+        )
+        for name, location in [
+            (" ", ""),
+            ("a" * 61, ""),
+            ("Gate", "x" * 161),
+            ("Gate", "bad\nline"),
+        ]:
+            self.deny(400, self.run_op, "gate_settings", name=name, location=location)
+        values = dict(name="Garden & Gate", location="Test <House>")
+        self.run_op("gate_settings", **values)
+        restored = Store(self.store.path, lambda: self.now).snapshot(self.raw, True)
+        self.assertEqual(restored["gate"], values)
+        self.assertTrue(
+            any(
+                x["actor"] == self.uid and x["event"] == "gate_settings"
+                for x in restored["audit"]
+            )
+        )
+        with self.store.tx() as db:
+            db.execute("UPDATE mail_config SET enabled=1,sender='test@example.org'")
+            msg = invitations.job(
+                db,
+                "user@example.org",
+                self.uid,
+                restored["users"][0],
+                "https://example.org/",
+            )[1]
+            self.assertIn(
+                "Garden & Gate · Test <House>", msg.get_body(("plain",)).get_content()
+            )
+            self.assertIn(
+                "Garden &amp; Gate · Test &lt;House&gt;",
+                msg.get_body(("html",)).get_content(),
+            )
+        self.run_op("gate_settings", name="Main", location="  ")
+        self.assertEqual(self.store.snapshot(self.raw)["gate"]["location"], "")

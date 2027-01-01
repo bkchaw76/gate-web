@@ -1,6 +1,7 @@
 """Gate Web 0.3.1: isolated simulation server; no live actuation path."""
 
 import argparse
+from html import escape
 import contextlib
 import hashlib
 import hmac
@@ -57,6 +58,8 @@ class Store:
             """)
             accounts.initialize(db)
             db.executescript("""
+            CREATE TABLE IF NOT EXISTS gate_settings(id INTEGER PRIMARY KEY CHECK(id=1),name TEXT NOT NULL,location TEXT NOT NULL);
+            INSERT OR IGNORE INTO gate_settings VALUES(1,'Driveway Gate','');
             CREATE TABLE IF NOT EXISTS admin_policy(id INTEGER PRIMARY KEY,seconds INTEGER NOT NULL);
             INSERT OR IGNORE INTO admin_policy VALUES(1,0);
             CREATE TABLE IF NOT EXISTS verified_admin(session TEXT PRIMARY KEY REFERENCES account_sessions(id) ON DELETE CASCADE,until REAL NOT NULL);
@@ -219,6 +222,9 @@ class Store:
             a = self.session(db, raw)
             result = dict(
                 self.state(db),
+                gate=dict(
+                    db.execute("SELECT name,location FROM gate_settings").fetchone()
+                ),
                 csrf=digest("csrf:" + raw),
                 name=a["name"],
                 role=a["role"],
@@ -310,6 +316,7 @@ class Store:
                     "revoke",
                     "create",
                     "edit",
+                    "gate_settings",
                     "policy",
                     "delete",
                     "cancel",
@@ -472,7 +479,24 @@ class Store:
         if a["role"] != "admin" and (uid != actor or op not in ("issue", "revoke")):
             raise GateError(403, "Forbidden")
         result = {}
-        if op == "policy":
+        if op == "gate_settings":
+            name, location = d["name"].strip(), d["location"].strip()
+            if (
+                not name
+                or len(name) > 60
+                or len(location) > 160
+                or not (name + location).isprintable()
+            ):
+                raise GateError(
+                    400,
+                    "Use a gate name up to 60 characters and a location up to 160 characters.",
+                )
+            db.execute(
+                "UPDATE gate_settings SET name=?,location=? WHERE id=1",
+                (name, location),
+            )
+            uid = "gate settings"
+        elif op == "policy":
             idle, life = d["idle"], d["lifetime"]
             if not (type(idle) == type(life) == int and 60 <= idle <= life <= 86400):
                 raise GateError(400, "Use 60–86400 seconds, idle ≤ lifetime")
@@ -792,6 +816,15 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeError, RecursionError):
             raise GateError(400, "Invalid request body")
 
+    def gate_page(self, page):
+        with self.server.store.tx() as db:
+            gate = db.execute(
+                "SELECT name,location FROM gate_settings WHERE id=1"
+            ).fetchone()
+        return re.sub(
+            r"<!--gate:(name|location)-->", lambda m: escape(gate[m[1]]), page
+        )
+
     def login_page(self):
         token = self.cookie(PRE)
         if not TOKEN.fullmatch(token):
@@ -809,7 +842,10 @@ class Handler(BaseHTTPRequestHandler):
             .replace("CSRF_VALUE", token)
         )
         self.send(
-            200, page, "text/html; charset=utf-8", [self.setcookie(PRE, token, 600)]
+            200,
+            self.gate_page(page),
+            "text/html; charset=utf-8",
+            [self.setcookie(PRE, token, 600)],
         )
 
     def do_GET(self):
@@ -838,7 +874,7 @@ class Handler(BaseHTTPRequestHandler):
                     panel = (ROOT / "static/account.html").read_text()
                     self.send(
                         200,
-                        page.replace("<!--ACCOUNT-->", panel),
+                        self.gate_page(page.replace("<!--ACCOUNT-->", panel)),
                         "text/html; charset=utf-8",
                     )
                 elif route == "/api/account":

@@ -1,4 +1,4 @@
-# Gate Web v0.3.3
+# Gate Web v0.3.4
 
 **Private simulator only.** This branch has no live actuation path. Keep the existing production container, its files and Home Assistant credentials separate. No deployment is authorized by this commit.
 
@@ -71,3 +71,9 @@ The application encrypts the password before writing pending challenges or confi
 - Under User management select another user, choose Delete user, confirm the displayed name and verify your passkey. Deletion permanently removes the account, server credential records, sessions and associated invitations. It preserves names and IDs for audit and historical attribution. A synced passkey may still appear on a device but cannot authenticate the deleted account. The current account and last permanent administrator are protected.
 - The session cookie survives browser process restarts up to the configured absolute lifetime. The server still enforces inactivity, absolute expiry and revocation. On foregrounding, controls wait for fresh state. No background heartbeat extends the session.
 - Port 587 requires STARTTLS and 465 requires implicit TLS when enabled. Save edited settings before sending a test.
+
+## v0.3.4 gate identity
+
+Open Account access → Gate settings as an administrator. Enter a gate name (up to 60 characters) and optional location (up to 160 characters). Save with a fresh passkey verification. The change is audited. The persistent SQLite volume retains both values across upgrades.
+
+The default is Driveway Gate with no location. Anyone who can reach the login or registration page can see the configured name and location. Use a property nickname if preferred. Clear the location and save to hide it. The dashboard updates on its next successful poll. Newly generated invitation emails include the current gate details.

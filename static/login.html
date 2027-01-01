@@ -10,22 +10,45 @@
     rel="stylesheet"
     href="/access.css"
   />
-  <body class="accessPage"><main class="login">
-    <h1>Secure Gate Dashboard</h1>
-    <p>Simulation only · v0.3.3</p>
-    <button id="signin">Sign in with a passkey</button>
-    <details>
-      <summary>Register a passkey</summary>
-      <label
-        >One-time code<input
-          id="code"
-          autocomplete="off"
-          autocapitalize="none"
-          spellcheck="false"
-      /></label>
-      <button id="register">Create passkey</button>
-    </details>
-    <p role="status" id="notice"></p>
-  </main>
-  <script src="/access.js" defer></script>
+  <body class="accessPage" id="publicAccess">
+    <main class="login">
+      <div class="shield">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5Z" />
+          <path d="m8.5 11.5 2.5 2.6 5-5.2" />
+        </svg>
+      </div>
+      <h1>Secure Gate Access</h1>
+      <div class="gate-identity">
+        <strong
+          ><svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z" />
+            <circle cx="12" cy="10" r="2.6" /></svg
+          ><!--gate:name--></strong
+        >
+        <p class="place"><!--gate:location--></p>
+      </div>
+      <button id="signin">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path
+            d="M4 8a9 9 0 0 1 16 0M2 13v-1m20 1v-1M5 18c1-2 1-4 1-6a6 6 0 0 1 12 0c0 3 .6 5 2 6M8 21c1.5-3 1-6 1-9a3 3 0 0 1 6 0c0 4 .5 7 2 9M12 12c0 4 0 7-1 10m2-4 1 4"
+          /></svg
+        >Sign in with a passkey
+      </button>
+      <details>
+        <summary>Register a passkey</summary>
+        <label
+          >One-time code<input
+            id="code"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+        /></label>
+        <button id="register">Create passkey</button>
+      </details>
+      <p role="status" id="notice"></p>
+      <small>Simulation only · v0.3.4</small>
+    </main>
+    <script src="/access.js" defer></script>
+  </body>
 </html>

@@ -110,6 +110,12 @@ with tempfile.TemporaryDirectory() as tmp:
                 )
                 code = server.store.console("Owner", name != "android")
                 page.goto(f"https://{server.host}/")
+                assert page.locator(".login").evaluate("""card=>{
+                    const b=card.getBoundingClientRect(),s=document.querySelector('#signin').getBoundingClientRect();
+                    return Math.abs(b.x+b.width/2-innerWidth/2)<2 && Math.abs(b.y+b.height/2-innerHeight/2)<2 && Math.abs(s.x+s.width/2-innerWidth/2)<2 && s.width>b.width*.77;
+                }""")
+                if name == "android":
+                    assert not page.locator(".place").is_visible()
                 page.locator("summary").click()
                 page.locator("#code").fill(code)
                 page.locator("#register").click()
@@ -117,6 +123,19 @@ with tempfile.TemporaryDirectory() as tmp:
                 page.get_by_role("button", name="Sign in with a passkey").click()
                 page.wait_for_url(f"https://{server.host}/")
                 page.locator("#btnOpen:enabled").wait_for()
+                page.locator("#profile").click()
+                page.get_by_text("Gate settings", exact=True).click()
+                page.get_by_label("Gate name", exact=True).fill("Garden & Gate")
+                page.get_by_label("Gate location", exact=True).fill(
+                    "Test property " + name
+                )
+                page.get_by_text("Save gate settings").click()
+                page.get_by_text("Gate settings saved").wait_for()
+                page.get_by_text("← Gate dashboard").click()
+                page.locator(
+                    "#gateLocation", has_text="Test property " + name
+                ).wait_for()
+                assert page.locator("#gateName").inner_text() == "Garden & Gate"
                 for button, mode in [
                     ("btnOpen", "full"),
                     ("btnPedestrian", "pedestrian"),
@@ -196,9 +215,15 @@ with tempfile.TemporaryDirectory() as tmp:
                 )
                 page.get_by_role("button", name="Sign out").click()
                 page.get_by_role("button", name="Sign in with a passkey").wait_for()
+                assert page.locator(".place").inner_text() == "Test property " + name
+                assert (
+                    page.locator(".gate-identity strong").inner_text().strip()
+                    == "Garden & Gate"
+                )
                 dev.send("WebAuthn.clearCredentials", auth)
                 page.goto(f"https://{server.host}/account")
                 page.goto(f"https://{server.host}/register#" + fragment)
+                assert page.locator(".place").inner_text() == "Test property " + name
                 assert page.locator("#signin,#code").count() == 0
                 page.get_by_text("Welcome, Resident " + name, exact=True).wait_for()
                 page.locator("#register").click()

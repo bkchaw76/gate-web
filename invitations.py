@@ -148,7 +148,11 @@ def job(db, recipient, actor, user=None, url=None):
     msg["Subject"] = "Gate Test registration" if url else "Gate Test email check"
     body = "Your SMTP settings work."
     if url:
-        body = f'Hello {user["name"]}, register your {user["role"]} passkey on the private Gate Test simulator using LAN or WireGuard. This personal link works once for 10 minutes. Do not forward it.'
+        gate = db.execute(
+            "SELECT name,location FROM gate_settings WHERE id=1"
+        ).fetchone()
+        place = gate["name"] + (" · " + gate["location"] if gate["location"] else "")
+        body = f'Hello {user["name"]}, register your {user["role"]} passkey for {place} on the private Gate Test simulator using LAN or WireGuard. This personal link works once for 10 minutes. Do not forward it.'
     msg.set_content(body + ("\n" + url if url else ""))
     if url:
         msg.add_alternative(

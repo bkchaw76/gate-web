@@ -170,3 +170,104 @@ body:has(#accountPanel[open]) {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+body#publicAccess {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  box-sizing: border-box;
+  padding: max(1rem, env(safe-area-inset-top)) 1rem
+    max(1rem, env(safe-area-inset-bottom));
+  background:
+    radial-gradient(ellipse at top, #e0eee8, transparent 65%), #eff3f7;
+}
+body#publicAccess .login {
+  width: min(100%, 26rem);
+  min-width: 0;
+  margin: 0;
+  text-align: center;
+  padding: clamp(1.25rem, 6vw, 2rem);
+  border: 1px solid #dae6df;
+  border-radius: 1.5rem;
+  box-shadow: 0 12px 42px #153b3210;
+}
+.login svg {
+  width: 1.35rem;
+  height: 1.35rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: middle;
+}
+.login .shield {
+  display: grid;
+  place-items: center;
+  background: #e6f2ec;
+  color: #245345;
+  border-radius: 50%;
+  width: 4rem;
+  height: 4rem;
+  margin: 0 auto;
+}
+.shield svg {
+  width: 2.15rem;
+  height: 2.15rem;
+}
+body#publicAccess .login h1 {
+  margin: 1rem 0 0.6rem;
+  font-size: clamp(1.3rem, 6vw, 1.62rem);
+  letter-spacing: -0.03em;
+  line-height: 1.24;
+}
+.gate-identity {
+  color: #245345;
+  overflow-wrap: anywhere;
+  margin: 0.9rem 0 1.5rem;
+}
+.gate-identity svg {
+  margin-right: 0.35rem;
+  width: 1.1rem;
+}
+.gate-identity .place {
+  margin: 0.3rem 0 0;
+  font-size: 0.95rem;
+}
+.place:empty,
+#gateLocation:empty,
+.login #notice:empty {
+  display: none;
+}
+body#publicAccess .login button:not([hidden]) {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  margin: 0.75rem 0 0;
+  padding: 0.95rem 0.5rem;
+  border-radius: 0.85rem;
+  font-weight: 600;
+}
+body#publicAccess .login summary {
+  list-style: none;
+  padding: 0.6rem;
+}
+.login summary::-webkit-details-marker {
+  display: none;
+}
+.login summary::before {
+  content: "›";
+  display: inline-block;
+  margin-right: 0.5rem;
+}
+.login details[open] summary::before {
+  transform: rotate(90deg);
+}
+.login small {
+  display: block;
+  color: #52677a;
+  margin-top: 1.3rem;
+  font-size: 0.82rem;
+}

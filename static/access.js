@@ -98,6 +98,7 @@ async function verifyAccess(
         location.hash = "users";
       else {
         await load();
+        if (data.op === "gate_settings") notice("Gate settings saved");
         if (data.op === "mail") notice("Email settings saved");
       }
     } catch (e) {
@@ -402,6 +403,7 @@ async function verifyAccess(
       me: "My passkeys",
       pending: "Invitation management",
       policy: "Session settings",
+      gate: "Gate settings",
       smtp: "Email / SMTP settings",
       logs: "Recent activity",
     };
@@ -420,7 +422,15 @@ async function verifyAccess(
     }
     if (page === "home") {
       element(root, "p", data.name + " · " + data.role);
-      for (const k of ["users", "me", "pending", "policy", "smtp", "logs"])
+      for (const k of [
+        "users",
+        "me",
+        "pending",
+        "gate",
+        "policy",
+        "smtp",
+        "logs",
+      ])
         if (admin || k === "me") nav(k, titles[k]);
       return;
     }
@@ -493,6 +503,31 @@ async function verifyAccess(
         });
         p.lastChild.className = "danger";
       }
+    }
+    if (page === "gate") {
+      const name = field(p, "Gate name", "text", data.gate.name);
+      name.required = true;
+      name.maxLength = 60;
+      const locationField = field(
+        p,
+        "Gate location",
+        "text",
+        data.gate.location,
+      );
+      locationField.maxLength = 160;
+      element(
+        p,
+        "p",
+        "The name and location appear before sign-in and in invitation emails. Leave the location blank to hide it.",
+      );
+      button(p, "Save gate settings", () => {
+        if (name.reportValidity())
+          submit({
+            op: "gate_settings",
+            name: name.value,
+            location: locationField.value,
+          });
+      });
     }
     if (page === "smtp") {
       const m = data.smtp;

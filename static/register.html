@@ -5,9 +5,18 @@
   <meta name="csrf" content="CSRF_VALUE" />
   <title>Register for Gate Test</title>
   <link rel="stylesheet" href="/access.css" />
-  <body class="accessPage">
+  <body class="accessPage" id="publicAccess">
     <main class="login">
-      <p>Gate Test · Simulation only · v0.3.3</p>
+      <p>Gate Test · Simulation only · v0.3.4</p>
+      <div class="gate-identity">
+        <strong
+          ><svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z" />
+            <circle cx="12" cy="10" r="2.6" /></svg
+          ><!--gate:name--></strong
+        >
+        <p class="place"><!--gate:location--></p>
+      </div>
       <h1 id="welcome">Account registration</h1>
       <p id="role"></p>
       <p id="notice" role="status">Checking your invitation…</p>

@@ -52,3 +52,5 @@
 html, body, button, button *, input, svg, svg * { touch-action: pan-x pan-y; }
 .login input { font-size: 16px; }
 #profile {display:inline-block;max-width:45vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;color:inherit;text-decoration:underline}
+.gate-heading {max-width:min(100%,32rem);overflow-wrap:anywhere}
+#gateLocation {font-size:.91rem;line-height:1.3;margin:.3rem 0;color:#48615b}

@@ -36,6 +36,18 @@ class HTTPTests(unittest.TestCase):
         c.close()
         return out
 
+    def test_public_gate_escaping(self):
+        with self.s.store.tx() as db:
+            db.execute(
+                "UPDATE gate_settings SET name=?,location=?", ("<script>", "A & B")
+            )
+        for path in ("/", "/register"):
+            status, _, body = self.req("GET", path)
+            self.assertEqual(status, 200)
+            self.assertIn(b"\x26lt;script\x26gt;", body)
+            self.assertIn(b"A \x26amp; B", body)
+            self.assertNotIn(b"<script>", body)
+
     def test_boundary(self):
         self.assertEqual(
             self.req("GET", "/", headers={"X-Forwarded-Proto": "http"})[0], 403
