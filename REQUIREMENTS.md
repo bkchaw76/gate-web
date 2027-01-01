@@ -22,3 +22,7 @@ All requirements must be tracked as implemented, tested or pending for each rele
 - [ ] Production-grade HTTP server, security review, backups and recovery.
 - [ ] Separate gateweb-v2 container, database, credentials and production-domain passkeys; retain simulator separately. Deploy via Dockhand from approved stable release, no automatic experimental updates.
 - [ ] Verify proposed production port, restrict direct backend access, HTTPS proxy cutover, rollback with new live commands disabled; owner approval before migration.
+
+## v0.2.5
+- [ ] Disable double-tap and pinch zoom on login and dashboard, including disabled controls; preserve scrolling and prevent input focus zoom. Verify on iPhone and Android; browser accessibility overrides may apply.
+- [ ] Investigate earlier unexpected simulated closure using read-only audit records; controlled offline Close test retained OPEN after re-login.
