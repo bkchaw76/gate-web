@@ -1,4 +1,6 @@
-# Gate Web v0.3.9
+# Gate Web v0.4.0-dev.1
+
+Development baseline: identical runtime functionality to v0.3.9 except version labels. Home Access is not yet implemented. Simulation only.
 
 **Private simulator only.** This branch has no live actuation path. Keep the existing production container, its files and Home Assistant credentials separate. No deployment is authorized by this commit.
 
