@@ -20,9 +20,9 @@ const run=(s)=>vm.runInContext(s,context);
  }
  await run('command("open_full")');assert.equal(elems.statusBadge.textContent,'OPENING');assert.equal(elems.hingeLeft.style.transform,'rotateY(85deg)');assert.equal(elems.hingeRight.style.transform,'rotateY(-85deg)');assert.equal(elems.btnOpen.disabled,true);
  assert.equal(requests.find(x=>x[0]==='/api/finish')[1].headers['X-CSRF-Token'],'test');
- state={...state,state:'open'};await run('poll()');assert.equal(elems.btnClose.disabled,false);
+ state={...state,state:'open',last_opened:1798848000,last_operator:'Owner'};await run('poll()');assert.equal(elems.btnClose.disabled,false); const openingLabel=elems.lastOpenedLabel.textContent;assert.match(openingLabel,/^Last opened by Owner\non \d{1,2}\/\d{1,2}\/\d{4} at \d{2}:\d{2}:\d{2}$/);
  await run('command("close")');assert.equal(elems.statusBadge.textContent,'CLOSING');
- state={...state,state:'closed'};await run('poll()');
+ state={...state,state:'closed'};await run('poll()');assert.equal(elems.lastOpenedLabel.textContent,openingLabel);
  await run('command("open_pedestrian")');assert.equal(elems.hingeLeft.style.transform,'rotateY(0deg)');assert.equal(elems.hingeRight.style.transform,'rotateY(-85deg)');
  error=true;await run('poll()');assert.equal(elems.statusBadge.textContent,'UNKNOWN');assert.ok(['btnOpen','btnPedestrian','btnClose'].every(id=>elems[id].disabled));
  assert.ok(requests.every(([path])=>path.startsWith('/api/')));

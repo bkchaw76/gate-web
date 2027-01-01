@@ -64,10 +64,13 @@ function draw(s, latency) {
         : "#2e4a3f";
   $("gateLeft").style.color = color;
   $("gateRight").style.color = color;
-  $("lastOpenedLabel").textContent = s.last_opened
-    ? "Opened " +
-      new Date(s.last_opened * 1000).toLocaleString() +
-      (s.last_operator ? "\nOpened by " + s.last_operator : "")
+  const opened = s.last_opened ? new Date(s.last_opened * 1000) : null;
+  $("lastOpenedLabel").textContent = opened
+    ? "Last opened" + (s.last_operator ? " by " + s.last_operator : "") +
+      "\non " + opened.getDate() + "/" + (opened.getMonth() + 1) + "/" +
+      opened.getFullYear() + " at " +
+      [opened.getHours(), opened.getMinutes(), opened.getSeconds()]
+        .map(n => String(n).padStart(2, "0")).join(":")
     : "";
   $("connDot").dataset.online = String(valid);
   $("connText").textContent = "Simulator · " + latency + " ms";

@@ -1,4 +1,4 @@
-# Gate Web v0.3.4
+# Gate Web v0.3.5
 
 **Private simulator only.** This branch has no live actuation path. Keep the existing production container, its files and Home Assistant credentials separate. No deployment is authorized by this commit.
 
@@ -77,3 +77,7 @@ The application encrypts the password before writing pending challenges or confi
 Open Account access → Gate settings as an administrator. Enter a gate name (up to 60 characters) and optional location (up to 160 characters). Save with a fresh passkey verification. The change is audited. The persistent SQLite volume retains both values across upgrades.
 
 The default is Driveway Gate with no location. Anyone who can reach the login or registration page can see the configured name and location. Use a property nickname if preferred. Clear the location and save to hide it. The dashboard updates on its next successful poll. Newly generated invitation emails include the current gate details.
+
+## v0.3.5 dashboard polish
+
+Last opening information is centred and uses day/month/year and 24-hour local device time. Closing does not replace it. Pointer focus outlines are suppressed while keyboard focus remains visible.

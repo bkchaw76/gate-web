@@ -166,6 +166,7 @@ body:has(#accountPanel[open]) {
   background: #f1f5f9;
 }
 #lastOpenedLabel {
+  text-align: center;
   height: auto;
   white-space: pre-line;
   overflow-wrap: anywhere;
@@ -270,4 +271,14 @@ body#publicAccess .login summary {
   color: #52677a;
   margin-top: 1.3rem;
   font-size: 0.82rem;
+}
+
+/* Touch/pointer navigation must not leave a focus box; keyboard focus remains visible. */
+:is(a, button, summary):focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+:is(a, button, summary):focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 3px;
 }

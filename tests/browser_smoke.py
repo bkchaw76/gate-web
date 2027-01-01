@@ -173,7 +173,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     clock[0] += 6
                     page.locator("#btnClose:enabled").wait_for()
                     assert (
-                        "Opened by Owner"
+                        "Last opened by Owner"
                         in page.locator("#lastOpenedLabel").text_content()
                     )
                     page.get_by_text("← Account access", exact=True).click()
