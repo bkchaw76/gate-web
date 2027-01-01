@@ -79,6 +79,10 @@ def configure(db, d):
     host = d.get("host", old["host"]).strip().lower()
     port = d.get("port", old["port"])
     tls = d.get("tls", old["tls"])
+    if d["enabled"] and (
+        (port == 587 and tls != "starttls") or (port == 465 and tls != "implicit")
+    ):
+        raise ValueError("Check encryption for this port")
     user = d.get("username", old["username"]).strip()
     display = d.get("display", old["display"]).strip()
     if (
@@ -120,7 +124,7 @@ def configure(db, d):
 
 
 def invitation(host, code):
-    url = f"https://{host}/#register={code}"
+    url = f"https://{host}/register#register={code}"
     png = io.BytesIO()
     segno.make_qr(url, error="m").save(png, kind="png", scale=8)
     return dict(code=code, url=url, qr=base64.b64encode(png.getvalue()).decode())

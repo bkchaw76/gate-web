@@ -198,10 +198,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 page.get_by_role("button", name="Sign in with a passkey").wait_for()
                 dev.send("WebAuthn.clearCredentials", auth)
                 page.goto(f"https://{server.host}/account")
-                page.goto(f"https://{server.host}/#" + fragment)
+                page.goto(f"https://{server.host}/register#" + fragment)
+                assert page.locator("#signin,#code").count() == 0
+                page.get_by_text("Welcome, Resident " + name, exact=True).wait_for()
                 page.locator("#register").click()
-                page.get_by_text("Passkey created.", exact=False).wait_for()
-                page.locator("#signin").click()
                 page.locator("#btnOpen:enabled").wait_for()
                 assert page.locator("#profile").inner_text() == "Resident " + name
                 dev.send("WebAuthn.setUserVerified", {**auth, "isUserVerified": False})

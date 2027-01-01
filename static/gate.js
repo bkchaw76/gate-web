@@ -107,7 +107,7 @@ async function api(path, data) {
   return [j, Math.round(performance.now() - t)];
 }
 async function poll() {
-  if (busy || polling) return;
+  if (busy || polling || document.hidden) return;
   polling = true;
   const g = generation;
   try {
@@ -167,14 +167,21 @@ $("logout").addEventListener("click", async () => {
 });
 window.addEventListener("offline", disconnected);
 window.addEventListener("online", () => poll());
-window.addEventListener("pagehide", () => {
-  disconnected();
+function suspend() {
+  if (!busy) generation++;
+  verifiedAt = -Infinity;
+  disable();
   clearInterval(timer);
-});
-window.addEventListener("pageshow", () => {
+}
+function resume() {
   clearInterval(timer);
   poll();
   timer = setInterval(poll, 1000);
-});
+}
+window.addEventListener("pagehide", suspend);
+window.addEventListener("pageshow", resume);
+document.addEventListener?.("visibilitychange", () =>
+  document.hidden ? suspend() : resume(),
+);
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js").catch(() => {});

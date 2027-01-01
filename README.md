@@ -1,4 +1,4 @@
-# Gate Web v0.3.2
+# Gate Web v0.3.3
 
 **Private simulator only.** This branch has no live actuation path. Keep the existing production container, its files and Home Assistant credentials separate. No deployment is authorized by this commit.
 
@@ -16,11 +16,11 @@ After an approved install, open Dockhand → Containers → gateapp-test → Con
 
 Open the private HTTPS test site in your browser. Choose **Register a passkey**, paste the console code, select **Create passkey**, complete device verification and then sign in. The code expires after ten minutes. Keep it private. Anyone holding an unused code can register a credential for that account. Never post codes or console screenshots.
 
-Tap your name on the dashboard to manage access. Add a second passkey on a separate authenticator using **New registration code**. Open the registration screen on a signed-out device. A new code replaces the previous code for that account. Only give a code directly to the intended person after verifying their identity.
+Tap your name on the dashboard to manage access. Add a second passkey on a separate authenticator using **Add another passkey**. Open the registration screen on a signed-out device. A new code replaces the previous code for that account. Only give a code directly to the intended person after verifying their identity.
 
 ## Accounts and recovery
 
-Administrators can create users, edit permissions, disable access, issue codes, revoke passkeys, view the latest 100 audit entries and configure session lengths in seconds. Account names are unique. Residents and administrators default to all actions in the form. Guests default to pedestrian access and require a future expiry. Review all three checkboxes before saving. Users can manage their own passkeys. Every sensitive change requires a fresh passkey assertion. Each simulated gate action follows the individual user setting. A role or permission change, disabling access or revoking a key signs that user out everywhere. Changing session policy signs everyone out.
+Administrators can create users, edit permissions, disable access, issue codes, revoke passkeys, view the latest 100 audit entries and configure session lengths in seconds. Account names are unique. Residents and administrators default to all actions in the form. Guests default to pedestrian access and require a future expiry. Review all three checkboxes before saving. Users can manage their own passkeys. Administrator verification defaults to Always verify. See the v0.3.3 exceptions below. Each simulated gate action follows the individual user setting. A role or permission change, disabling access or revoking a key signs that user out everywhere. Changing session policy signs everyone out.
 
 If locked out, use the same private Dockhand console with the exact name of an enabled permanent administrator. **Recovery immediately revokes all of that administrator's credentials, sessions and outstanding codes**, even if the new code expires. Repeat recovery for a fresh code if needed. Protect Docker and console access accordingly.
 
@@ -46,7 +46,7 @@ The browser test requires OpenSSL and uses temporary loopback HTTPS, a virtual a
 
 ## v0.3.1 account navigation and migration
 
-Tap your username → User management → a user. Select a role and review each gate permission separately. Guests need a future expiry. Existing users and the console-created owner retain per-command verification on upgrade. New accounts created through Add user start with this setting off. Saving changes requires an administrator passkey and signs the target out on all devices. Login, adding passkeys and sensitive settings still require verification. When per-command verification is off, anyone with access to the unlocked session can perform permitted simulated actions. The server checks the current account, permission, session, CSRF, rate, single-use challenge and gate position on every operation.
+Tap your username → User management → a user. Select a role and review each gate permission separately. Guests need a future expiry. Existing users and the console-created owner retain per-command verification on upgrade. New accounts created through Add user start with this setting off. Saving changes requires administrator verification and signs the target out on all devices. Login, adding passkeys and sensitive settings still require verification. When per-command verification is off, anyone with access to the unlocked session can perform permitted simulated actions. The server checks the current account, permission, session, CSRF, rate, single-use challenge and gate position on every operation.
 
 Open My passkeys to enroll an additional device. Administrators can also select a user and generate a link and QR or send an invitation. The code, link and locally generated QR PNG share one 10-minute, single-use credential. Open the link on a signed-out device connected over LAN or WireGuard. Verify the recipient before sharing. Treat copied links, saved images and email as sensitive. The link carries the code in the URL fragment. The registration page removes that fragment before submission. Use Invitation management to revoke or replace pending invitations. Resend invalidates the previous code, even if mail delivery fails.
 
@@ -63,3 +63,11 @@ In Account access → Email / SMTP settings, enter the server hostname, port, en
 The password is write-only. Leave it blank to retain the existing password for the same host, port, TLS mode and username. Re-enter it after changing any of those fields. Clear username and password to configure a relay without authentication. Previous environment-based settings remain available until the first save.
 
 The application encrypts the password before writing pending challenges or configuration to SQLite. It generates /data/smtp.key with mode 0600 on first use. Keep the persistent test volume, including this key, through upgrades. Protect volume backups as credentials. Access to both key and database permits decryption. If the key is lost, re-enter the password. Use a dedicated test relay and secure the proxy-to-container network. Browser HTTPS terminates at the proxy and the existing backend listener uses HTTP. Never place credentials in source control or screenshots.
+
+## v0.3.3 access changes
+
+- Email, QR and shared links open a dedicated registration screen. It validates the code before displaying the name and role, removes the fragment, and never displays the code or a login button. After registration it requests a signed assertion from the new credential before starting a session. If the second prompt is dismissed, use Continue with new passkey. Manual code entry remains on the normal login page.
+- Under Session settings, choose Always verify (default), 1, 5 or 10 minutes. A verified administrator action starts a fixed window for account creation and edits, invitations and SMTP actions in that session. Reusing verification does not extend it. Deleting users, revoking keys and editing session policy always require fresh verification. Gate verification remains independent. Saving policy signs everyone out.
+- Under User management select another user, choose Delete user, confirm the displayed name and verify your passkey. Deletion permanently removes the account, server credential records, sessions and associated invitations. It preserves names and IDs for audit and historical attribution. A synced passkey may still appear on a device but cannot authenticate the deleted account. The current account and last permanent administrator are protected.
+- The session cookie survives browser process restarts up to the configured absolute lifetime. The server still enforces inactivity, absolute expiry and revocation. On foregrounding, controls wait for fresh state. No background heartbeat extends the session.
+- Port 587 requires STARTTLS and 465 requires implicit TLS when enabled. Save edited settings before sending a test.

@@ -56,6 +56,12 @@ class Store:
             INSERT OR IGNORE INTO gate(id,state,mode,until,last_opened,last_command) VALUES(1,'closed','full',0,NULL,0);
             """)
             accounts.initialize(db)
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS admin_policy(id INTEGER PRIMARY KEY,seconds INTEGER NOT NULL);
+            INSERT OR IGNORE INTO admin_policy VALUES(1,0);
+            CREATE TABLE IF NOT EXISTS verified_admin(session TEXT PRIMARY KEY REFERENCES account_sessions(id) ON DELETE CASCADE,until REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS deleted_actors(id TEXT PRIMARY KEY,name TEXT NOT NULL);
+            """)
             invitations.initialize(db)
             for column in ("pending_operator", "last_operator"):
                 if column not in {r[1] for r in db.execute("PRAGMA table_info(gate)")}:
@@ -255,6 +261,12 @@ class Store:
                     result["policy"] = dict(
                         db.execute("SELECT * FROM policy").fetchone()
                     )
+                    result["policy"]["grace"] = db.execute(
+                        "SELECT seconds FROM admin_policy"
+                    ).fetchone()[0]
+                    result["deleted"] = dict(
+                        db.execute("SELECT id,name FROM deleted_actors")
+                    )
                     result["audit"] = [
                         dict(r)
                         for r in db.execute(
@@ -262,6 +274,18 @@ class Store:
                         )
                     ]
             return result
+
+    def grace(self, db, binding, a, op):
+        return (
+            a
+            and a["role"] == "admin"
+            and op
+            in ("create", "edit", "issue", "cancel", "resend", "mail", "testmail")
+            and db.execute(
+                "SELECT 1 FROM verified_admin WHERE session=? AND until>?",
+                (binding, self.clock()),
+            ).fetchone()
+        )
 
     def begin(self, db, binding, a, data):
         op = data.get("op")
@@ -287,6 +311,7 @@ class Store:
                     "create",
                     "edit",
                     "policy",
+                    "delete",
                     "cancel",
                     "mail",
                     "testmail",
@@ -298,9 +323,10 @@ class Store:
                     raise GateError(403, "Forbidden")
             elif op != "login":
                 raise GateError(401, "Sign in first")
-            opts = self.keys.authentication_options(
-                challenge, self.ids(db, a["id"]) if a else ()
-            )
+            ids = self.ids(db, a["id"]) if a else ()
+            if op == "login" and data.get("registered"):
+                ids = [base64.urlsafe_b64decode(data["registered"] + "===")]
+            opts = self.keys.authentication_options(challenge, ids)
         if op == "mail":
             invitations.stage(db, data)
         db.execute(
@@ -313,7 +339,9 @@ class Store:
                 self.clock() + (30 if op in ACTIONS else 60),
             ),
         )
-        if a and op in ACTIONS and not a["verify_gate"]:
+        if self.grace(db, binding, a, op) or (
+            a and op in ACTIONS and not a["verify_gate"]
+        ):
             return {"ticket": challenge.hex()}
         return {"options": json.loads(opts)}
 
@@ -352,12 +380,18 @@ class Store:
                     (kid,),
                 ).fetchone()
                 u = accounts.active_account(db, key["account_id"], self.clock())
+                if (
+                    op == "login"
+                    and data.get("registered")
+                    and data["registered"] != cred["rawId"]
+                ):
+                    raise ValueError()
                 handle = cred["response"].get("userHandle")
                 if (
                     not u
                     or (a and a["id"] != u["id"])
                     or (
-                        (handle is not None or not a)
+                        (handle is not None or (not a and not data.get("registered")))
                         and decode(handle) != bytes.fromhex(u["id"])
                     )
                 ):
@@ -380,7 +414,7 @@ class Store:
             )
             db.execute("DELETE FROM codes WHERE uid=?", (uid,))
             self.audit(db, op, "accepted", uid)
-            return {}
+            return {"registered": cred["rawId"]}
         db.execute(
             "UPDATE account_credentials SET sign_count=? WHERE id=?",
             (verified.new_sign_count, kid),
@@ -392,7 +426,10 @@ class Store:
                 (digest(raw), uid, kid, u["revision"], now, now),
             )
             self.audit(db, op, "accepted", uid)
-            return {"_session": raw}
+            return {
+                "_session": raw,
+                "_lifetime": db.execute("SELECT lifetime FROM policy").fetchone()[0],
+            }
         if op in ACTIONS:
             return self.command(db, u, op)
         return self.manage(db, u, op, data)
@@ -439,9 +476,31 @@ class Store:
             idle, life = d["idle"], d["lifetime"]
             if not (type(idle) == type(life) == int and 60 <= idle <= life <= 86400):
                 raise GateError(400, "Use 60–86400 seconds, idle ≤ lifetime")
+            seconds = d.get(
+                "grace", db.execute("SELECT seconds FROM admin_policy").fetchone()[0]
+            )
+            if type(seconds) != int or seconds not in (0, 60, 300, 600):
+                raise GateError(400, "Invalid verification period")
+            db.execute("UPDATE admin_policy SET seconds=?", (seconds,))
             db.execute("UPDATE policy SET idle=?,lifetime=?", (idle, life))
             db.execute("DELETE FROM account_sessions")
             uid = "all"
+        elif op == "delete":
+            if uid == actor:
+                raise GateError(403, "Cannot delete your own account")
+            target = db.execute(
+                "SELECT name FROM accounts WHERE id=?", (uid,)
+            ).fetchone()
+            if not target or target[0] != d.get("confirm"):
+                raise GateError(400, "Confirm the exact username")
+            db.execute("INSERT INTO deleted_actors VALUES(?,?)", (uid, target[0]))
+            db.execute(
+                "DELETE FROM proofs WHERE binding IN (SELECT id FROM account_sessions WHERE account_id=?)",
+                (uid,),
+            )
+            self.invalidate(db, uid)
+            db.execute("DELETE FROM account_credentials WHERE account_id=?", (uid,))
+            db.execute("DELETE FROM accounts WHERE id=?", (uid,))
         elif op in ("create", "edit"):
             role, expires, allowed = d["role"], d.get("expires"), d["allowed"]
             if (
@@ -575,6 +634,14 @@ class Store:
             db.execute("SAVEPOINT operation")
             event = "verification"
             try:
+                if route == "/auth/invitation":
+                    target = self.code_target(db, digest(data["code"]))
+                    if not target:
+                        raise GateError(
+                            403,
+                            "This invitation has expired, was revoked or has already been used. Request a new link.",
+                        )
+                    return {"name": target["name"], "role": target["role"]}
                 if route.endswith("/begin"):
                     if isinstance(data.get("op"), str) and data["op"] in ACTIONS:
                         event = data["op"]
@@ -582,14 +649,27 @@ class Store:
                 if not proof:
                     raise GateError(403, "Missing or expired verification")
                 event = proof["op"]
-                if a and event in ACTIONS and not a["verify_gate"]:
+                if self.grace(db, binding, a, event) and "ticket" in data:
+                    if not hmac.compare_digest(proof["challenge"], data["ticket"]):
+                        raise GateError(403, "Invalid verification")
+                    result = self.manage(db, a, event, json.loads(proof["payload"]))
+                elif a and event in ACTIONS and not a["verify_gate"]:
                     if not hmac.compare_digest(
                         proof["challenge"], data.get("ticket", "")
                     ):
                         raise GateError(403, "Invalid command challenge")
                     result = self.command(db, a, event)
                 else:
+                    if "ticket" in data:
+                        raise GateError(403, "Verification expired. Try again.")
                     result = self.finish(db, a, proof, data["credential"])
+                    if a and a["role"] == "admin" and event not in ACTIONS:
+                        db.execute(
+                            """INSERT OR REPLACE INTO verified_admin(session,until)
+                            SELECT s.id,?+p.seconds FROM account_sessions s CROSS JOIN admin_policy p
+                            WHERE s.id=? AND p.seconds>0""",
+                            (now, binding),
+                        )
                 if a:
                     db.execute(
                         "UPDATE account_sessions SET active=? WHERE id=?",
@@ -716,7 +796,18 @@ class Handler(BaseHTTPRequestHandler):
         token = self.cookie(PRE)
         if not TOKEN.fullmatch(token):
             token = secrets.token_hex(32)
-        page = (ROOT / "static/login.html").read_text().replace("CSRF_VALUE", token)
+        page = (
+            (
+                ROOT
+                / (
+                    "static/register.html"
+                    if self.path == "/register"
+                    else "static/login.html"
+                )
+            )
+            .read_text()
+            .replace("CSRF_VALUE", token)
+        )
         self.send(
             200, page, "text/html; charset=utf-8", [self.setcookie(PRE, token, 600)]
         )
@@ -736,6 +827,8 @@ class Handler(BaseHTTPRequestHandler):
                 if route in STATIC:
                     path, mime = STATIC[route]
                     self.send(200, (ROOT / path).read_bytes(), mime)
+                elif route == "/register":
+                    return self.login_page()
                 elif route in ("/", "/account"):
                     try:
                         self.server.store.snapshot(raw)
@@ -756,6 +849,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise GateError(404, "Not found")
             elif route in (
                 "/auth/begin",
+                "/auth/invitation",
                 "/auth/finish",
                 "/api/begin",
                 "/api/finish",
@@ -783,7 +877,9 @@ class Handler(BaseHTTPRequestHandler):
                 cookies = []
                 if "_session" in result:
                     cookies = [
-                        self.setcookie(COOKIE, result.pop("_session")),
+                        self.setcookie(
+                            COOKIE, result.pop("_session"), result.pop("_lifetime")
+                        ),
                         self.setcookie(PRE, "", 0),
                     ]
                 if route == "/api/logout":

@@ -13,6 +13,11 @@ vm.runInContext(fs.readFileSync('static/gate.js','utf8'),context);
 const run=(s)=>vm.runInContext(s,context);
 (async()=>{
  await run('poll()');assert.equal(elems.btnOpen.disabled,false);assert.equal(elems.btnClose.disabled,true);
+ for(let i=0;i<3;i++){
+   run("document.hidden=true;suspend()");assert.equal(elems.btnOpen.disabled,true);
+   run("document.hidden=false;resume()");assert.equal(elems.btnOpen.disabled,true);
+   await new Promise(resolve=>setImmediate(resolve));run("clearInterval(timer)");assert.equal(elems.btnOpen.disabled,false);
+ }
  await run('command("open_full")');assert.equal(elems.statusBadge.textContent,'OPENING');assert.equal(elems.hingeLeft.style.transform,'rotateY(85deg)');assert.equal(elems.hingeRight.style.transform,'rotateY(-85deg)');assert.equal(elems.btnOpen.disabled,true);
  assert.equal(requests.find(x=>x[0]==='/api/finish')[1].headers['X-CSRF-Token'],'test');
  state={...state,state:'open'};await run('poll()');assert.equal(elems.btnClose.disabled,false);

@@ -22,6 +22,7 @@ async function verifyAccess(
     if (!r.ok) throw Error(j.error || "Request rejected");
     return j;
   };
+  if (data.op === "preview") return post("invitation", { code: data.code });
   if (!window.PublicKeyCredential)
     throw Error("Passkeys unavailable on this device");
   const decode = (s) =>
@@ -93,7 +94,8 @@ async function verifyAccess(
       } else if (data.op === "login") {
         history.replaceState(null, "", "/");
         location.reload();
-      } else if (["create", "edit"].includes(data.op)) location.hash = "users";
+      } else if (["create", "edit", "delete"].includes(data.op))
+        location.hash = "users";
       else {
         await load();
         if (data.op === "mail") notice("Email settings saved");
@@ -105,12 +107,60 @@ async function verifyAccess(
       working = false;
     }
   }
-  if (get("signin")) {
-    if (/^#register=[A-Za-z0-9_-]{32}$/.test(location.hash)) {
-      get("code").value = location.hash.slice(10);
-      history.replaceState(null, "", location.pathname);
-      document.querySelector("details").open = true;
+  if (location.pathname === "/register") {
+    const token = location.hash.slice(10);
+    const valid = /^#register=[A-Za-z0-9_-]{32}$/.test(location.hash);
+    history.replaceState(null, "", "/register");
+    if (!valid) {
+      notice("Open the complete invitation link or request a new one.");
+      return;
     }
+    csrf = document.querySelector("meta[name=csrf]").content;
+    const create = get("register");
+    verifyAccess({ op: "preview", code: token }, csrf, true)
+      .then((user) => {
+        get("welcome").textContent = "Welcome, " + user.name;
+        get("role").textContent =
+          "Role · " +
+          { guest: "Guest", resident: "Resident", admin: "Administrator" }[
+            user.role
+          ];
+        notice(
+          "Use Face ID, a fingerprint or your device PIN. This invitation works once within 10 minutes of issue.",
+        );
+        create.hidden = false;
+        let registered;
+        create.onclick = async () => {
+          create.disabled = true;
+          try {
+            if (!registered) {
+              const result = await verifyAccess(
+                { op: "register", code: token },
+                csrf,
+                true,
+              );
+              registered = result.registered;
+            }
+            notice("Passkey created. Confirm your new passkey to continue.");
+            await verifyAccess({ op: "login", registered }, csrf, true);
+            location.replace("/");
+          } catch (e) {
+            if (registered) {
+              create.textContent = "Continue with new passkey";
+              notice("Passkey saved. Confirm it to finish signing in.");
+            } else notice(e.message);
+            create.disabled = false;
+          }
+        };
+      })
+      .catch((e) => notice(e.message));
+    return;
+  }
+  if (location.hash.startsWith("#register=")) {
+    location.replace("/register" + location.hash);
+    return;
+  }
+  if (get("signin")) {
     csrf = document.querySelector("meta[name=csrf]").content;
     get("signin").onclick = () => submit({ op: "login" });
     get("register").onclick = () =>
@@ -402,6 +452,23 @@ async function verifyAccess(
         data.smtp,
       );
     const names = new Map(data.users.map((u) => [u.id, u.name]));
+    if (admin)
+      for (const [uid, name] of Object.entries(data.deleted))
+        names.set(uid, name + " (deleted)");
+    if (page === "edit" && user.id !== data.uid) {
+      element(p, "h2", "Account removal");
+      button(p, "Delete user", () => {
+        if (
+          confirm(
+            "Permanently delete " +
+              user.name +
+              "? All sessions, invitations and passkeys will be removed. Audit history will remain.",
+          )
+        )
+          submit({ op: "delete", uid: user.id, confirm: user.name });
+      });
+      p.lastChild.className = "danger";
+    }
     if (page === "pending") {
       if (!data.pending.length) element(p, "p", "No pending invitations");
       for (const i of data.pending) {
@@ -441,7 +508,7 @@ async function verifyAccess(
       ])
         element(tls, "option", title).value = key;
       tls.value = m.tls;
-      port.onchange = () => {
+      port.oninput = () => {
         if (port.value === "465") tls.value = "implicit";
         if (port.value === "587") tls.value = "starttls";
       };
@@ -458,6 +525,13 @@ async function verifyAccess(
       const sender = field(p, "Sender email", "email", m.sender);
       button(p, "Save email settings", () => {
         if (!port.reportValidity() || !sender.reportValidity()) return;
+        if (
+          (+port.value === 587 && tls.value !== "starttls") ||
+          (+port.value === 465 && tls.value !== "implicit")
+        ) {
+          notice("Choose STARTTLS for port 587 or SSL/TLS for port 465.");
+          return;
+        }
         const secret = password.value;
         password.value = "";
         submit({
@@ -477,17 +551,56 @@ async function verifyAccess(
         "p",
         "Test email uses saved settings. Save and enable email first.",
       );
+      const dirty = () => {
+        test.disabled = true;
+        notice("Save changes before sending a test email.");
+      };
+      for (const input of [
+        host,
+        port,
+        tls,
+        username,
+        password,
+        display,
+        sender,
+        enabled,
+      ])
+        input.addEventListener("input", dirty);
       const to = field(p, "Test recipient", "email", "");
       button(p, "Send test email", () =>
         submit({ op: "testmail", recipient: to.value }),
       );
-      p.lastChild.disabled = !m.enabled;
+      const test = p.lastChild;
+      test.disabled = !m.enabled;
     }
     if (page === "policy") {
       const idle = field(p, "Idle seconds", "number", data.policy.idle),
         life = field(p, "Maximum seconds", "number", data.policy.lifetime);
+      const grace = element(
+        element(p, "label", "Administrator verification"),
+        "select",
+      );
+      for (const seconds of [0, 60, 300, 600])
+        element(
+          grace,
+          "option",
+          seconds
+            ? seconds / 60 + " minute" + (seconds === 60 ? "" : "s")
+            : "Always verify",
+        ).value = seconds;
+      grace.value = data.policy.grace;
+      element(
+        p,
+        "p",
+        "After a verified admin action, routine changes can reuse verification in this session. Deletion, passkey revocation and session settings always require a passkey.",
+      );
       button(p, "Save and sign everyone out", () =>
-        submit({ op: "policy", idle: +idle.value, lifetime: +life.value }),
+        submit({
+          op: "policy",
+          grace: +grace.value,
+          idle: +idle.value,
+          lifetime: +life.value,
+        }),
       );
     }
     if (page === "logs")
@@ -532,7 +645,7 @@ async function verifyAccess(
   }
   window.addEventListener("hashchange", render);
   window.addEventListener("pageshow", (e) => {
-    if (e.persisted) location.reload();
+    if (e.persisted) render();
   });
   window.addEventListener("pagehide", () => {
     cleanup();

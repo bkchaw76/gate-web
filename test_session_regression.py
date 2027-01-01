@@ -248,7 +248,7 @@ class SecurityRegression(unittest.TestCase):
         self.assertIn("options", self.call("begin", {"op": "open_full"}))
         ticket = self.call("begin", {"op": "open_full"}, other)
         self.assertIn("ticket", ticket)
-        self.deny(400, self.call, "finish", ticket)
+        self.deny(403, self.call, "finish", ticket)
         self.deny(403, self.call, "finish", {"ticket": "bad"}, other)
         self.deny(403, self.call, "finish", ticket, other)
         ticket = self.call("begin", {"op": "open_full"}, other)
@@ -390,3 +390,79 @@ class SecurityRegression(unittest.TestCase):
             self.assertIsNone(self.store.state(db)["last_operator"])
             self.store.confirmed_opening(db, external=True)
             self.assertEqual(self.store.state(db)["last_operator"], "External control")
+
+    def test_admin_grace_boundaries(self):
+        self.run_op("policy", idle=300, lifetime=1800, grace=60)
+        self.raw = self.login(b"one", self.uid)
+        other = self.login(b"one", self.uid)
+        self.run_op("issue", uid=self.uid)
+        data = dict(op="issue", uid=self.uid)
+        self.assertIn("options", self.call("begin", data, other))
+        for op in ("delete", "revoke", "policy", "open_full"):
+            self.assertIn("options", self.call("begin", dict(op=op, uid=self.uid)))
+        self.now += 45
+        ticket = self.call("begin", data)
+        self.assertIn("ticket", ticket)
+        self.assertIn("code", self.call("finish", ticket))
+        self.deny(403, self.call, "finish", ticket)
+        ticket = self.call("begin", data)
+        self.now += 15
+        self.deny(403, self.call, "finish", ticket)
+        self.assertIn("options", self.call("begin", data))
+        self.run_op("issue", uid=self.uid)
+        self.call("logout", {})
+        self.assertIn("options", self.call("begin", data, self.login(b"one", self.uid)))
+
+    def test_delete_removes_access_retains_history(self):
+        self.deny(403, self.run_op, "delete", uid=self.uid, confirm="Owner")
+        self.run_op(
+            "create",
+            name="Former",
+            enabled=True,
+            role="resident",
+            allowed=["open_full"],
+            verify_gate=True,
+        )
+        uid = next(
+            u["id"]
+            for u in self.store.snapshot(self.raw, True)["users"]
+            if u["name"] == "Former"
+        )
+        code = self.run_op("issue", uid=uid)["code"]
+        self.assertEqual(
+            self.public("invitation", dict(code=code)),
+            dict(name="Former", role="resident"),
+        )
+        self.register(code, b"two")
+        self.deny(403, self.public, "invitation", dict(code=code))
+        raw = self.login(b"two", uid)
+        self.deny(403, self.call, "begin", dict(op="delete", uid=self.uid), raw)
+        self.run_op("open_full", raw, b"two")
+        unused = self.run_op("issue", uid=uid)["code"]
+        self.deny(400, self.run_op, "delete", uid=uid, confirm="Wrong")
+        self.run_op("delete", uid=uid, confirm="Former")
+        self.deny(401, self.store.snapshot, raw)
+        self.deny(403, self.login, b"two", uid)
+        self.deny(403, self.register, unused, b"again")
+        self.now += 6
+        info = self.store.snapshot(self.raw, True)
+        self.assertEqual(info["last_operator"], "Former")
+        self.assertEqual(info["deleted"][uid], "Former")
+        self.assertNotIn(uid, [u["id"] for u in info["users"]])
+        self.assertTrue(
+            any(r["actor"] == uid and r["event"] == "open_full" for r in info["audit"])
+        )
+        with self.store.tx() as db:
+            self.assertFalse(
+                db.execute(
+                    "SELECT 1 FROM account_credentials WHERE account_id=?", (uid,)
+                ).fetchone()
+            )
+
+    def test_587_requires_starttls(self):
+        config = dict(
+            host="mail.invalid", port=587, enabled=True, sender="test@example.org"
+        )
+        self.deny(400, self.run_op, "mail", tls="implicit", **config)
+        self.run_op("mail", tls="starttls", **config)
+        self.assertEqual(self.store.snapshot(self.raw, True)["smtp"]["tls"], "starttls")

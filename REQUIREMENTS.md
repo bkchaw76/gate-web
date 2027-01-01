@@ -60,3 +60,10 @@ All requirements must be tracked as implemented, tested or pending for each rele
 - [x] Admin-only SMTP form, TLS verification, encrypted write-only password, saved settings, passkey checks and sanitized diagnostics.
 - [x] Automated policy, persistence, mock SMTP and Chromium virtual authenticator tests across phone and desktop viewport sizes.
 - [ ] Real iPhone PWA, Android and Windows Hello checks, actual SMTP delivery and private network validation remain pending. No deployment or HA integration.
+
+## v0.3.3 simulator
+
+- [x] Dedicated invitation registration, validated account identity and automatic sign-in attempt with a separate WebAuthn assertion.
+- [x] Admin verification window with fixed expiry and session binding. Protected deletion preserves attribution and revokes access.
+- [x] SMTP mode safeguards and foreground revalidation. Automated verification covers simulated lifecycle events and Chromium virtual passkeys.
+- [ ] Confirm repeated app switching on physical iOS, Android and Windows Hello, including genuine session expiry. No live actuation or deployment.
