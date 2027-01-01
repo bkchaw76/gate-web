@@ -1,4 +1,4 @@
-# Gate Web v0.3.6
+# Gate Web v0.3.7
 
 **Private simulator only.** This branch has no live actuation path. Keep the existing production container, its files and Home Assistant credentials separate. No deployment is authorized by this commit.
 
@@ -82,6 +82,6 @@ The default is Driveway Gate with no location. Anyone who can reach the login or
 
 Last opening information is centred and uses day/month/year and 24-hour local device time. Closing does not replace it. Pointer focus outlines are suppressed while keyboard focus remains visible.
 
-## v0.3.6
+## v0.3.7
 
 Account dialog initially focuses its heading rather than the dashboard link. Public login and invitation cards sit slightly higher on taller screens; short screens retain the existing scrollable layout.

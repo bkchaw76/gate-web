@@ -12,11 +12,13 @@ let csrf = "",
   previous = null,
   timer,
   polling = false,
-  generation = 0;
+  generation = 0,
+  needsRefresh = true;
 function disable() {
   Object.values(buttons).forEach((id) => ($(id).disabled = true));
 }
 function disconnected() {
+  needsRefresh = true;
   generation++;
   current = null;
   previous = null;
@@ -39,7 +41,8 @@ function draw(s, latency) {
     $("feedback").textContent = "";
   document.body.classList.remove("gate-unverified");
   current = s;
-  verifiedAt = performance.now();
+  verifiedAt = Date.now();
+  needsRefresh = false;
   const state = s.state,
     mode = s.gate_mode;
   $("statusBadge").textContent = state.toUpperCase();
@@ -132,12 +135,13 @@ async function poll() {
   }
 }
 window.addEventListener("gate-return", () => {
-  if (current && performance.now() - verifiedAt > 4500) disable();
+  if (current && Date.now() - verifiedAt > 4500) disable();
   poll();
 });
 async function command(action) {
-  if (busy || !current || $(buttons[action]).disabled) return;
-  if (performance.now() - verifiedAt > 4500) {
+  if (busy || document.hidden || !current || $(buttons[action]).disabled) return;
+  if (needsRefresh) { await poll(); return; }
+  if (Date.now() - verifiedAt > 4500) {
     disable();
     await poll();
     return;
@@ -178,12 +182,12 @@ window.addEventListener("offline", disconnected);
 window.addEventListener("online", () => poll());
 function suspend() {
   if (!busy) generation++;
-  verifiedAt = -Infinity;
-  disable();
+  needsRefresh = true;
   clearInterval(timer);
 }
 function resume() {
   clearInterval(timer);
+  if (!current || Date.now() - verifiedAt > 4500 || navigator.onLine === false) disable();
   poll();
   timer = setInterval(poll, 1000);
 }

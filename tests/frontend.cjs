@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const fs=require('node:fs');
-const ids=['profile','btnOpen','btnPedestrian','btnClose','btnStop','statusBadge','hingeLeft','hingeRight','gateLeft','gateRight','lastOpenedLabel','connDot','connText','feedback','logout'];
+const ids=['gateName','gateLocation','profile','btnOpen','btnPedestrian','btnClose','btnStop','statusBadge','hingeLeft','hingeRight','gateLeft','gateRight','lastOpenedLabel','connDot','connText','feedback','logout'];
 const elems=Object.fromEntries(ids.map(id=>[id,{disabled:true,style:{},dataset:{},classList:{add(){},remove(){}},getBoundingClientRect(){},addEventListener(){}}]));
 let state={allowed:['open_full','open_pedestrian','close'],state:'closed',gate_mode:'full',cooldown:false,csrf:'test',simulation:true}, requests=[], error=false;
 const context=vm.createContext({document:{body:{classList:{add(){},remove(){},contains(){return false}}},getElementById:id=>elems[id]},window:{addEventListener(){}},navigator:{},location:{replace(){}},performance,AbortSignal,setInterval,clearInterval,console,
@@ -14,13 +14,15 @@ const run=(s)=>vm.runInContext(s,context);
 (async()=>{
  await run('poll()');assert.equal(elems.btnOpen.disabled,false);assert.equal(elems.btnClose.disabled,true);
  for(let i=0;i<3;i++){
-   run("document.hidden=true;suspend()");assert.equal(elems.btnOpen.disabled,true);
-   run("document.hidden=false;resume()");assert.equal(elems.btnOpen.disabled,true);
+   run("document.hidden=true;suspend()");assert.equal(elems.btnOpen.disabled,false);
+   run("document.hidden=false;resume()");assert.equal(elems.btnOpen.disabled,false);
+   const before=requests.filter(x=>x[0]==="/api/finish").length;await run('command("open_full")');assert.equal(requests.filter(x=>x[0]==="/api/finish").length,before);
    await new Promise(resolve=>setImmediate(resolve));run("clearInterval(timer)");assert.equal(elems.btnOpen.disabled,false);
  }
+ run('document.hidden=true;suspend();verifiedAt=Date.now()-5000;document.hidden=false;resume()');assert.equal(elems.btnOpen.disabled,true);await new Promise(resolve=>setImmediate(resolve));run('clearInterval(timer)');assert.equal(elems.btnOpen.disabled,false);
  await run('command("open_full")');assert.equal(elems.statusBadge.textContent,'OPENING');assert.equal(elems.hingeLeft.style.transform,'rotateY(85deg)');assert.equal(elems.hingeRight.style.transform,'rotateY(-85deg)');assert.equal(elems.btnOpen.disabled,true);
  assert.equal(requests.find(x=>x[0]==='/api/finish')[1].headers['X-CSRF-Token'],'test');
- state={...state,state:'open',last_opened:1798848000,last_operator:'Owner'};await run('poll()');assert.equal(elems.btnClose.disabled,false); const openingLabel=elems.lastOpenedLabel.textContent;assert.match(openingLabel,/^Last opened by Owner\non \d{1,2}\/\d{1,2}\/\d{4} at \d{2}:\d{2}:\d{2}$/);
+ state={...state,state:'open',last_opened:1798848000,last_operator:'Owner'};await run('poll()');assert.equal(elems.btnClose.disabled,false); run('document.hidden=true;suspend();document.hidden=false;resume()');assert.equal(elems.btnClose.disabled,false);await new Promise(resolve=>setImmediate(resolve));run('clearInterval(timer)'); const openingLabel=elems.lastOpenedLabel.textContent;assert.match(openingLabel,/^Last opened by Owner\non \d{1,2}\/\d{1,2}\/\d{4} at \d{2}:\d{2}:\d{2}$/);
  await run('command("close")');assert.equal(elems.statusBadge.textContent,'CLOSING');
  state={...state,state:'closed'};await run('poll()');assert.equal(elems.lastOpenedLabel.textContent,openingLabel);
  await run('command("open_pedestrian")');assert.equal(elems.hingeLeft.style.transform,'rotateY(0deg)');assert.equal(elems.hingeRight.style.transform,'rotateY(-85deg)');
