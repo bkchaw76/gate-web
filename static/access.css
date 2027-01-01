@@ -293,9 +293,28 @@ body#publicAccess .login summary {
 
 /* Native iOS tap highlight covers the rectangular button hit area. */
 button { -webkit-tap-highlight-color: transparent; }
-:is(#btnOpen, #btnPedestrian, #btnClose):not(:disabled):active > div {
-  filter: brightness(0.9);
-  transform: scale(0.95);
+/* Circular colour acknowledgement, independent of command completion. */
+:is(#btnOpen, #btnPedestrian, #btnClose) > div {
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+:is(#btnOpen, #btnPedestrian, #btnClose) > div svg {
+  transition: color 150ms ease;
+}
+:is(#btnOpen, #btnPedestrian, #btnClose):is(.gate-pressed, :not(:disabled):active) {
+  opacity: 1;
+}
+:is(#btnOpen, #btnPedestrian, #btnClose):is(.gate-pressed, :not(:disabled):active) > div {
+  background-color: #2e4a3f;
+  border-color: #2e4a3f;
+  transition-duration: 0ms;
+}
+:is(#btnOpen, #btnPedestrian, #btnClose):is(.gate-pressed, :not(:disabled):active) > div svg {
+  color: #fff;
+  transition-duration: 0ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(#btnOpen, #btnPedestrian, #btnClose) > div,
+  :is(#btnOpen, #btnPedestrian, #btnClose) > div svg { transition: none; }
 }
 :is(.accessPage, #accountPanel) button:not(:disabled):active,
 #logout:not(:disabled):active { filter: brightness(0.9); }

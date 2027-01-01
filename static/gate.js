@@ -179,9 +179,17 @@ async function command(action) {
     await poll();
   }
 }
-Object.entries(buttons).forEach(([action, id]) =>
-  $(id).addEventListener("click", () => command(action)),
-);
+Object.entries(buttons).forEach(([action, id]) => {
+  const button = $(id);
+  let feedbackTimer;
+  button.addEventListener("click", () => {
+    if (button.disabled || document.hidden) return;
+    clearTimeout(feedbackTimer);
+    button.classList.add("gate-pressed");
+    feedbackTimer = setTimeout(() => button.classList.remove("gate-pressed"), 180);
+    command(action);
+  });
+});
 $("logout").addEventListener("click", async () => {
   try {
     await api("/api/logout", {});
