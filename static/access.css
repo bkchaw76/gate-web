@@ -282,3 +282,11 @@ body#publicAccess .login summary {
   outline: 2px solid #2563eb;
   outline-offset: 3px;
 }
+
+/* Focus the dialog heading, not the first navigation link, on entry. */
+#accountTitle:focus { outline: none; box-shadow: none; }
+/* Bias the public card upwards without clipping tall forms or short screens. */
+@media (min-height: 650px) {
+  body#publicAccess { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+  body#publicAccess .login { margin-bottom: clamp(0px, 10dvh, 100px); }
+}

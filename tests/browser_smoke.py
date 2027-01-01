@@ -156,6 +156,8 @@ with tempfile.TemporaryDirectory() as tmp:
                         "window.originalGate=document.querySelector('#hingeRight')"
                     )
                     page.locator("#profile").click()
+                    page.get_by_text("Email / SMTP settings", exact=True).wait_for()
+                    assert page.evaluate("document.activeElement.id") == "accountTitle"
                     page.get_by_text("Email / SMTP settings", exact=True).click()
                     page.get_by_label("SMTP password").wait_for()
                     if mode == "full":

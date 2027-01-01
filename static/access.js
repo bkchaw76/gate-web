@@ -674,7 +674,10 @@ async function verifyAccess(
       }
       return;
     }
-    if (!panel.open) panel.showModal();
+    if (!panel.open) {
+      panel.showModal();
+      get("accountTitle").focus({ preventScroll: true });
+    }
     panel.scrollTop = 0;
     load().catch((e) => notice(e.message));
   }
