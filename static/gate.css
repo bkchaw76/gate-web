@@ -2,48 +2,44 @@
 
 /* Compact dashboard only; login and desktop retain their existing layout. */
 @media (max-width: 600px) {
- body:has(#statusBadge) {
+ .dashboard-content:has(#statusBadge) {
   justify-content:flex-start;
   gap:clamp(6px,1.4vh,14px);
-  padding: max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+  padding: max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 12px max(16px,env(safe-area-inset-left));
  }
- body:has(#statusBadge) > * { flex-shrink:0; }
- body:has(#statusBadge) > .mt-4,
- body:has(#statusBadge) > .my-4,
- body:has(#statusBadge) > .mt-8,
- body:has(#statusBadge) > .mt-6 { margin:0; }
- body:has(#statusBadge) > .h-52 { height:auto; aspect-ratio: 2.4; }
- body:has(#statusBadge) > .h-52 > div { aspect-ratio:1.2; height:auto; }
- body:has(#statusBadge) > .max-w-xs { gap:12px; }
- body:has(#statusBadge) button span { margin-top:6px; }
+ .dashboard-content:has(#statusBadge) > .mt-4,
+ .dashboard-content:has(#statusBadge) > .my-4,
+ .dashboard-content:has(#statusBadge) > .mt-8,
+ .dashboard-content:has(#statusBadge) > .mt-6 { margin:0; }
+ .dashboard-content:has(#statusBadge) > .h-52 { height:auto; aspect-ratio: 2.4; }
+ .dashboard-content:has(#statusBadge) > .h-52 > div { aspect-ratio:1.2; height:auto; }
+ .dashboard-content:has(#statusBadge) > .max-w-xs { gap:12px; }
+ .dashboard-content:has(#statusBadge) button span { margin-top:6px; }
  #feedback { margin:0; min-height:2.6em; display:grid; place-items:center; }
  #logout { min-height:44px; }
  #connQuality { padding-bottom:4px; }
 }
 @media (max-width:600px) and (max-height:700px) {
- body:has(#statusBadge) { gap:6px; }
- body:has(#statusBadge) button div { width:64px;height:64px; }
- body:has(#statusBadge) > .max-w-xs { gap:8px; }
- body:has(#statusBadge) > .h-52 { max-width:340px; }
+ .dashboard-content:has(#statusBadge) { gap:6px; }
+ .dashboard-content:has(#statusBadge) button div { width:64px;height:64px; }
+ .dashboard-content:has(#statusBadge) > .max-w-xs { gap:8px; }
+ .dashboard-content:has(#statusBadge) > .h-52 { max-width:340px; }
 }
 
 /* v0.2.3: balanced mobile layout, with natural scrolling on short screens. */
 @media (max-width:600px) {
- body:has(#statusBadge) { justify-content:space-evenly; gap:8px; }
- body:has(#statusBadge) > .h-52 { width:94%; max-width:400px; margin:8px 0; }
- body:has(#statusBadge) > .max-w-xs { gap:16px; }
+ .dashboard-content:has(#statusBadge) { justify-content:space-evenly; gap:8px; }
+ .dashboard-content:has(#statusBadge) > .h-52 { width:94%; max-width:400px; margin:8px 0; }
+ .dashboard-content:has(#statusBadge) > .max-w-xs { gap:16px; }
  #feedback { min-height:1.4em; margin:0; }
- .dashboard-footer { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; column-gap:18px; width:100%; }
  .dashboard-footer #connQuality { margin:0; padding:0; }
 }
 @media (max-width:600px) and (max-height:700px) {
- body:has(#statusBadge) { justify-content:flex-start; gap:6px; }
- body:has(#statusBadge) > .h-52 { max-width:320px; margin:4px 0; }
- body:has(#statusBadge) > .max-w-xs { gap:10px; }
+ .dashboard-content:has(#statusBadge) { justify-content:flex-start; gap:6px; }
+ .dashboard-content:has(#statusBadge) > .h-52 { max-width:320px; margin:4px 0; }
+ .dashboard-content:has(#statusBadge) > .max-w-xs { gap:10px; }
 }
-@media (min-width:601px) {
- .dashboard-footer { display:contents; }
-}
+
 
 /* Unverified last-known position */
 .gate-unverified #gateLeft,.gate-unverified #gateRight { opacity: .28; }
@@ -56,11 +52,11 @@ html, body, button, button *, input, svg, svg * { touch-action: pan-x pan-y; }
 #gateLocation {font-size:.91rem;line-height:1.3;margin:.3rem 0;color:#48615b}
 
 /* Keep the original gate layout and the shared session footer. */
-body:has(#landing):not(.show-gate) {
-  justify-content:center;
-  padding: max(24px,env(safe-area-inset-top)) 16px calc(80px + env(safe-area-inset-bottom));
+body:not(.show-gate) .dashboard-content:has(#landing) {
+  justify-content:flex-start;
+  padding: max(24px,env(safe-area-inset-top)) 16px 12px;
 }
-body:has(#landing):not(.show-gate) > div, body.show-gate #landing {display:none}
+body:not(.show-gate) .dashboard-content:has(#landing) > div, body.show-gate #landing {display:none}
 #landing {width:min(100%,480px);color:#19382f;text-align:left}
 #landing header {display:flex;justify-content:space-between;align-items:center;margin:0 4px 24px;overflow-wrap:anywhere}
 #landing h1 {font-size:clamp(26px,7vw,34px);letter-spacing:-.04em;margin:0 0 4px}
@@ -79,12 +75,43 @@ body:has(#landing):not(.show-gate) > div, body.show-gate #landing {display:none}
 .device button:disabled {opacity:.45}
 .device :is(a,button:enabled):active {background:#316dc1!important;color:white!important}
 #landing small {display:block;text-align:center;margin-top:20px;color:#587069}
-/* One footer layout and bottom anchor for both dashboards. */
-body:has(.dashboard-footer) { padding-bottom:calc(76px + env(safe-area-inset-bottom)); }
-body:has(.dashboard-footer) .dashboard-footer {
-  position:fixed;inset:auto 0 0;display:flex;align-items:center;justify-content:center;
-  flex-wrap:wrap;column-gap:18px;width:100%;margin:0;background:#f7f9fc;
-  padding:8px 16px max(24px,env(safe-area-inset-bottom));z-index:2;
+/* The page stays still. Only overflowing dashboard content scrolls. */
+html.dashboard, .dashboard body {
+  overflow:hidden;
+  overscroll-behavior:none;
+}
+.dashboard body {
+  position:fixed;
+  inset:0;
+  height:100%;
+  height:100dvh;
+  min-height:0;
+  padding:0;
+  display:grid;
+  grid-template-rows:minmax(0,1fr) auto;
+  grid-template-columns:minmax(0,1fr);
+  align-items:stretch;
+}
+.dashboard-content {
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:space-between;
+  overflow:auto;
+  overscroll-behavior:none;
+  padding:max(24px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) 12px max(24px,env(safe-area-inset-left));
+}
+.dashboard-content > * {flex-shrink:0}
+.dashboard-content #landing {margin-block:auto}
+body:not(.show-gate) .dashboard-content:has(#landing) #feedback:empty {display:none}
+.dashboard-footer {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  column-gap:12px;
+  white-space:nowrap;
+  padding:0 8px max(8px,env(safe-area-inset-bottom,0px));
+  touch-action:none;
 }
 body:has(.dashboard-footer) #connQuality {margin:0;padding:0}
 body:has(.dashboard-footer) #logout {min-height:44px}
@@ -97,7 +124,6 @@ body:has(#landing) #connQuality {margin:0}
 #connDot[data-connection=connecting]{background:#d97706}#connDot[data-connection=disconnected]{background:#dc2626}
 
 /* Compact single-line footer; safe area applied once. */
-body:has(.dashboard-footer) .dashboard-footer {flex-wrap:nowrap;column-gap:12px;padding:0 8px calc(8px + env(safe-area-inset-bottom, 0px));white-space:nowrap;}
 body:has(.dashboard-footer) #logout {padding:0 2px;font-size:12px;}
 #connQuality,#haQuality {display:flex;align-items:center;gap:4px;font-size:12px;color:#64748b;}
 #haQuality[hidden]{display:none}
@@ -106,24 +132,3 @@ body:has(.dashboard-footer) #logout {padding:0 2px;font-size:12px;}
 #haDot[data-connection=connecting]{background:#d97706}
 #haDot[data-connection=disconnected]{background:#dc2626}
 @media(max-width:350px){body:has(.dashboard-footer) .dashboard-footer{column-gap:7px}#connQuality,#haQuality{font-size:11px}}
-
-
-/* Natural document-flow footer: no fixed coordinates or viewport JS. */
-body:has(.dashboard-footer) {
-  min-height:100vh;min-height:100dvh;
-  padding-bottom:0;
-}
-body:has(#landing):not(.show-gate) {
-  padding-bottom:0;
-  justify-content:flex-start;
-}
-body:has(#landing):not(.show-gate) #landing {
-  margin-top:auto;margin-bottom:auto;
-}
-body:has(#landing):not(.show-gate) #feedback:empty {display:none}
-body:has(.dashboard-footer) .dashboard-footer {
-  position:static;inset:auto;flex-shrink:0;
-  margin-top:auto;
-  padding:0 8px max(8px,env(safe-area-inset-bottom,0px));
-  width:100%;
-}

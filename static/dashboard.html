@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dashboard">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
@@ -21,6 +21,7 @@
 </head>
 <body class="bg-[#F7F9FC] text-[#1E293B] font-sans antialiased select-none flex flex-col items-center justify-between min-h-screen py-12 px-6">
 
+    <main class="dashboard-content">
     <!--landing-->
     <section id="landing" aria-label="Home Access">
       <header><div><h1>Home Access</h1>Welcome, <strong id="welcome"></strong></div>
@@ -142,6 +143,7 @@
 
     <!--/gate-->
     <p id="feedback" role="status" aria-live="polite"></p>
+    </main>
     <footer class="dashboard-footer">
     <button id="logout" class="logout">Sign out</button>
     <div id="connQuality" class="flex items-center justify-center gap-1.5 text-xs text-[#94A3B8] mt-6">
