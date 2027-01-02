@@ -1,10 +1,10 @@
-# Gate Web v0.4.2
+# Gate Web v0.4.3
 
 Home Access defaults to simulation. In Account access → User management, enable Allow front door unlock for an individual user. Sign in again after permission changes. Gate-only users keep the original dashboard. Every simulated unlock requires its own passkey. Use Front door simulation to select an outcome or reset unknown status. LAN and WireGuard restrictions depend on the trusted proxy ACL described below.
 
 **Private test only.** Live gate control is opt-in. Keep the existing production container, its files and Home Assistant credentials separate. No deployment is authorized by this commit.
 
-## v0.4.2 private gate-control trial
+## v0.4.3 private gate-control trial
 
 This change leaves the existing mode in place. Live commands require separate approval and **both** an explicit server mode and an individual physical gate grant. A user with only simulated gate rights cannot operate a real gate. The front door remains read-only in both HA modes. Stop and toggle are unsupported.
 
@@ -18,7 +18,7 @@ Before enabling live mode, verify both cover mappings and physical safety device
 
 Only the backend sends cover.open_cover or cover.close_cover. A close targets the single open cover. Approval is bound to both cover change times and checked against a new HA sample before dispatch. One durable SQLite reservation covers all users. On failure or restart no request is replayed. After 45 seconds an unresolved operation times out with an additional 10-second block. Verify the gate locally before any further command. No software check can prevent another remote operating the gate between the final read and dispatch.
 
-A later target-state transition confirms HA position only. The audit records the Gate Web requester and outcome separately. Naming an opener requires a fresh helper timestamp and matching dedicated HA user context during the observed opening. If the integration omits this evidence, the label falls back to External control. The timestamp alone never identifies a user. A close preserves the previous opening.
+A later target-state transition confirms HA position only. The audit records the Gate Web requester and outcome separately. Naming an opener requires a fresh helper timestamp plus either matching HA context or a matching opening transition observed within five seconds of dispatch after acceptance. A different HA user blocks attribution. Motion matching is an inference recorded as matched_opening_motion. Simultaneous external operation can be indistinguishable. Unmatched openings show External control. The timestamp alone never identifies a user. A close preserves the previous opening.
 
 ## Optional Home Assistant read-only mode
 

@@ -1,4 +1,4 @@
-"""Gate Web 0.4.2: simulation, read-only HA or explicitly enabled gate control."""
+"""Gate Web 0.4.3: simulation, read-only HA or explicitly enabled gate control."""
 
 import argparse
 from html import escape
@@ -492,14 +492,27 @@ class Store:
             if rev[index+1] <= base[index+1]:
                 return True
             key = ha_adapter.FULL if index == 0 else ha_adapter.PED
-            owned = row["owned"] or sample.get(key + ".owned")
-            if owned:
-                db.execute("UPDATE live_gate SET owned=1")
+            # Pending evidence in the existing owned column: 1 dedicated HA
+            # context, 2 correlated motion, -1 conflicting context, 0 none.
+            # Confirmation repurposes this field as a delayed-helper flag.
+            evidence = row["owned"]
+            if opening and row["phase"] == "waiting" and evidence != -1:
+                if sample.get(key + ".foreign"):
+                    evidence = -1
+                elif sample.get(key + ".owned"):
+                    evidence = 1
+                elif (not evidence and rev[index] == "opening" and
+                      row["started"] <= rev[index+1] <= now + 1 and age <= 5):
+                    evidence = 2
+                if evidence != row["owned"]:
+                    db.execute("UPDATE live_gate SET owned=?", (evidence,))
             if rev[index] != expected:
                 return True
             stamp = ha_adapter.gate_view(sample)["last_opened"]
             phase = "confirmed" if row["phase"] == "waiting" else "observed"
-            candidate = bool(opening and owned and phase == "confirmed")
+            candidate = bool(opening and evidence in (1, 2) and phase == "confirmed")
+            if candidate and evidence == 2:
+                self.audit(db, op, "matched_opening_motion", actor)
             attributed = candidate and self.attribute(db, row, stamp, now)
             watch_helper = candidate and not attributed
             db.execute("""UPDATE live_gate SET phase=?,blocked_until=?,notice_until=?,

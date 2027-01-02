@@ -71,7 +71,9 @@ class HAReadClient:
                 if isinstance(self, GateClient) and entity in (FULL, PED):
                     result[entity + ".changed"] = data.get("last_changed")
                     context = data.get("context") or {}
-                    result[entity + ".owned"] = context.get("user_id") == self.user_id
+                    user = context.get("user_id")
+                    result[entity + ".owned"] = user == self.user_id
+                    result[entity + ".foreign"] = user is not None and user != self.user_id
         finally:
             conn.close()
         return result

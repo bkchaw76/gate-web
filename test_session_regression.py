@@ -748,6 +748,38 @@ class PhysicalGateTests(unittest.TestCase):
         self.assertEqual(sum(results),1)
         self.client.send.assert_called_once()
 
+    def test_sensor_opening_and_close(self):
+        self.configure()
+        self.call("finish", self.begin("open_pedestrian"))
+        self.step(self.ha.PED, "opening")
+        self.now += 9
+        self.assertEqual(self.step(self.ha.PED, "open")["last_operator"], "Owner")
+        self.now += 4
+        self.call("finish", self.begin("close"))
+        self.assertEqual(self.step(self.ha.PED, "closed")["last_operator"], "Owner")
+        self.step(self.ha.PED, "opening")
+        self.assertEqual(self.step(self.ha.PED, "open")["last_operator"], "External control")
+
+    def test_full_sensor_motion(self):
+        self.configure()
+        self.call("finish", self.begin("open_full"))
+        self.step(self.ha.FULL, "opening")
+        self.assertEqual(self.step(self.ha.FULL, "open")["last_operator"], "Owner")
+
+    def test_foreign_user_overrides_motion(self):
+        self.configure()
+        self.call("finish", self.begin("open_full"))
+        self.step(self.ha.FULL, "opening")
+        self.sample[self.ha.FULL+".foreign"] = True
+        self.assertEqual(self.step(self.ha.FULL, "open")["last_operator"], "External control")
+
+    def test_late_motion(self):
+        self.configure()
+        self.call("finish", self.begin("open_full"))
+        self.now += 6
+        self.step(self.ha.FULL, "opening")
+        self.assertEqual(self.step(self.ha.FULL, "open")["last_operator"], "External control")
+
     def test_full_close_and_unattributed_open(self):
         self.configure()
         self.call("finish",self.begin("open_full"))
