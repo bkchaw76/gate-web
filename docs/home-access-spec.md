@@ -1,6 +1,6 @@
 # Home Access integration — approved design
 
-Baseline v0.3.9. v0.4.1 supports simulation or optional read-only observation. Live actuation remains pending.
+Baseline v0.3.9. v0.4.1 supports simulation or optional read-only observation. v0.4.2 adds the opt-in gate-only trial described in README.md. Physical validation remains pending.
 
 ## Navigation and layout
 - Gate-only accounts go directly to the existing gate dashboard.

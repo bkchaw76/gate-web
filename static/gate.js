@@ -47,9 +47,9 @@ function gateSummary(s) {
   return ({closed:"Closed", opening:"Opening…", closing:"Closing…"})[s.state] || "Unavailable";
 }
 function draw(s, latency) {
-  const readonly = s.simulation !== true;
+  const usingHA = s.simulation !== true;
   const valid = ["closed", "open", "opening", "closing"].includes(s.state);
-  if (!readonly && $("btnOpen") && !valid) {
+  if (!usingHA && $("btnOpen") && !valid) {
     disconnected();
     return;
   }
@@ -60,15 +60,30 @@ function draw(s, latency) {
   verifiedAt = Date.now();
   needsRefresh = false;
   const health = s.ha_connection;
-  const connection = readonly ? (health?.state || "connecting") : "connected";
+  const connection = usingHA ? (health?.state || "connecting") : "connected";
   $("connDot").dataset.online = "true";
   $("connDot").dataset.connection = "connected";
   $("connText").textContent = "Web " + latency + " ms";
-  $("haQuality").hidden = !readonly;
+  $("haQuality").hidden = !usingHA;
   $("haDot").dataset.connection = connection;
-  $("haText").textContent = connection === "connected" ? "HA " + health.latency_ms + " ms" :
+  $("haText").textContent = connection === "connected" ? "HA " + health?.latency_ms + " ms" :
     connection === "connecting" ? "HA Connecting" : "HA Offline";
-  if (readonly) disable();
+  if (usingHA) disable();
+  if (s.live_mode && $("btnOpen")) {
+    const messages = {
+      reserved: "Checking gate position…",
+      waiting: "Waiting for gate confirmation…",
+      uncertain: "Command outcome unknown. Check the gate.",
+      timeout: "Position unconfirmed. Check the gate before trying again.",
+      confirmed: "Gate position confirmed.",
+      observed: "Position updated. Command source unverified.",
+    };
+    const feedback = $("feedback");
+    if (messages[s.command_status] || feedback.dataset.command === "true") {
+      feedback.textContent = messages[s.command_status] || "";
+      feedback.dataset.command = String(!!messages[s.command_status]);
+    }
+  }
   if ($("landing")) {
     $("welcome").textContent = s.name;
     if ($("gateSummary")) {
@@ -80,7 +95,7 @@ function draw(s, latency) {
       $("doorState").textContent = door.message === "timeout" ? "Confirmation timed out"
         : door.message === "failure" ? "Locked · Unlock failed"
         : ({locked:"Locked", pending:"Confirming…", unlocked:"Unlocked"})[door.state] || "Unavailable";
-      $("unlock").disabled = readonly || busy || door.state !== "locked";
+      $("unlock").disabled = usingHA || busy || door.state !== "locked";
     }
     if (!$("btnOpen")) return;
   }
@@ -114,7 +129,7 @@ function draw(s, latency) {
       : state === "opening" || state === "closing"
         ? "#d97706"
         : "#2e4a3f";
-  $("gateLeft").style.color = color;
+  $("gateLeft").style.color = mode === "pedestrian" ? "#2e4a3f" : color;
   $("gateRight").style.color = color;
   const opened = s.last_opened ? new Date(s.last_opened * 1000) : null;
   $("lastOpenedLabel").textContent = opened
@@ -123,9 +138,9 @@ function draw(s, latency) {
       opened.getFullYear() + " at " +
       [opened.getHours(), opened.getMinutes(), opened.getSeconds()]
         .map(n => String(n).padStart(2, "0")).join(":")
-    : readonly ? "Last opening unavailable" : "";
+    : usingHA ? "Last opening unavailable" : "";
   disable(false);
-  if (!readonly && !busy && !s.cooldown) {
+  if ((!usingHA || (s.gate_control === true && s.gate_revision && connection === "connected")) && !busy && !s.cooldown) {
     $("btnOpen").disabled = state !== "closed";
     $("btnPedestrian").disabled = state !== "closed";
     $("btnClose").disabled = state !== "open";
@@ -196,7 +211,7 @@ window.addEventListener("gate-return", () => {
 });
 async function command(action) {
   const door = action === "unlock_door";
-  if (busy || document.hidden || current?.simulation !== true || $(door ? "unlock" : buttons[action]).disabled) return;
+  if (busy || document.hidden || (current?.simulation !== true && (door || !current?.gate_control)) || $(door ? "unlock" : buttons[action]).disabled) return;
   if (needsRefresh) { await poll(); return; }
   if (Date.now() - verifiedAt > 4500) {
     disable();
@@ -209,13 +224,13 @@ async function command(action) {
   $("feedback").textContent = "";
   try {
     const result = await verifyAccess(
-      { op: action },
+      { op: action, ...(current.gate_control ? {gate_revision: current.gate_revision} : {}) },
       csrf,
       false,
       () => g === generation,
     );
     if (g !== generation) return;
-    if (door) return;
+    if (door || result.pending) return;
     $("feedback").textContent = "Simulated command accepted";
     draw(result, 0);
   } catch (e) {
@@ -274,4 +289,3 @@ document.addEventListener?.("visibilitychange", () =>
 );
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js").catch(() => {});
-

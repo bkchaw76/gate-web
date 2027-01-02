@@ -1,8 +1,24 @@
-# Gate Web v0.4.1
+# Gate Web v0.4.2
 
 Home Access defaults to simulation. In Account access → User management, enable Allow front door unlock for an individual user. Sign in again after permission changes. Gate-only users keep the original dashboard. Every simulated unlock requires its own passkey. Use Front door simulation to select an outcome or reset unknown status. LAN and WireGuard restrictions depend on the trusted proxy ACL described below.
 
-**Private test only.** This branch has no live actuation path. Keep the existing production container, its files and Home Assistant credentials separate. No deployment is authorized by this commit.
+**Private test only.** Live gate control is opt-in. Keep the existing production container, its files and Home Assistant credentials separate. No deployment is authorized by this commit.
+
+## v0.4.2 private gate-control trial
+
+This change leaves the existing mode in place. Live commands require separate approval and **both** an explicit server mode and an individual physical gate grant. A user with only simulated gate rights cannot operate a real gate. The front door remains read-only in both HA modes. Stop and toggle are unsupported.
+
+Before enabling live mode, verify both cover mappings and physical safety devices with the installer or owner. Confirm the source of each cover state. A timer or optimistic HA state cannot prove that the gate has moved or that its path is clear. Do not enable remote movement without working obstruction protection and an independent way to stop the gate. Test with the gate in sight and the area clear.
+
+1. Keep the current test image, database backup, read-only token and Dockhand settings available for rollback. Use the existing private test stack only.
+2. Provision a separate, dedicated non-admin HA identity. Verify its effective permissions in HA. Grant read access to the five observed entities and control only on the two covers. Never grant lock, door helper, script, automation or general service permissions. Gate Web restricts its own requests, but cannot narrow an overprivileged token in HA.
+3. After approval, set the Dockhand stack variables GATE_MODE=ha_gate and HA_ORIGIN=https://home.jdemak.com. Set HA_GATE_USER_ID to the dedicated HA account's 32 lowercase hexadecimal user ID for matching state context. This is an identifier, not a credential. Point HA_TOKEN_SOURCE to a separate protected token file on the host. Keep the current read-only mount target and private proxy/firewall rules. No inline token.
+4. Verify the Live gate label and disabled controls before granting rights. In Account access → User management → individual user, select only required operations and Allow physical gate commands. Review Require passkey for gate operations. Start with one administrator and keep the tester disabled for physical commands. Saving live account changes requires a fresh passkey and invalidates the edited user's sessions. Sign in again.
+5. For rollback, disable the grants, return to ha_readonly, clear HA_GATE_USER_ID and restore the read-only token source in Dockhand. Revoke the dedicated control token in HA. A mode change does not erase saved grants. Check the read-only label and disabled controls. Never restart HA for these checks.
+
+Only the backend sends cover.open_cover or cover.close_cover. A close targets the single open cover. Approval is bound to both cover change times and checked against a new HA sample before dispatch. One durable SQLite reservation covers all users. On failure or restart no request is replayed. After 45 seconds an unresolved operation times out with an additional 10-second block. Verify the gate locally before any further command. No software check can prevent another remote operating the gate between the final read and dispatch.
+
+A later target-state transition confirms HA position only. The audit records the Gate Web requester and outcome separately. Naming an opener requires a fresh helper timestamp and matching dedicated HA user context during the observed opening. If the integration omits this evidence, the label falls back to External control. The timestamp alone never identifies a user. A close preserves the previous opening.
 
 ## Optional Home Assistant read-only mode
 

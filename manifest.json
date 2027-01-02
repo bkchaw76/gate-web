@@ -1,7 +1,7 @@
 {
   "name": "Driveway Gate Test",
   "short_name": "Gate Test",
-  "description": "Gate Web simulation only",
+  "description": "Gate Web private test dashboard",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",

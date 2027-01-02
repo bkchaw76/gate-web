@@ -1,4 +1,4 @@
-"""Gate Web 0.4.1: simulation or read-only HA; no live actuation path."""
+"""Gate Web 0.4.2: simulation, read-only HA or explicitly enabled gate control."""
 
 import argparse
 from html import escape
@@ -97,6 +97,20 @@ class Store:
                 r[1] for r in db.execute("pragma table_info(accounts)")
             }:
                 db.execute("ALTER TABLE accounts ADD COLUMN permissions TEXT")
+
+            if "live_gate" not in {r[1] for r in db.execute("PRAGMA table_info(accounts)")}:
+                db.execute("ALTER TABLE accounts ADD COLUMN live_gate INTEGER NOT NULL DEFAULT 0")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS live_gate(
+                    id INTEGER PRIMARY KEY CHECK(id=1), job TEXT, phase TEXT, actor TEXT,
+                    name TEXT, op TEXT, mode TEXT, started REAL, baseline TEXT, prior REAL,
+                    owned INTEGER, stamp REAL, operator TEXT, blocked_until REAL, notice_until REAL);
+                INSERT OR IGNORE INTO live_gate(id,phase,blocked_until,notice_until)
+                    VALUES(1,'',0,0);
+            """)
+        if self.live:
+            self.observer.on_sample = self.confirm
+            self.observer.read()
 
     @contextlib.contextmanager
     def tx(self):
@@ -257,6 +271,7 @@ class Store:
             a = self.session(db, raw)
             result = dict(
                 simulation=self.observer is None,
+                live_mode=self.live,
                 gate=dict(
                     db.execute("SELECT name,location FROM gate_settings").fetchone()
                 ),
@@ -271,7 +286,7 @@ class Store:
                 if result["allowed"] or a["allow_door"]:
                     result["ha_connection"] = self.observer.health()
                 if result["allowed"]:
-                    result.update(ha_adapter.gate_view(sample))
+                    result.update(self.live_view(db, sample, a) if self.live else ha_adapter.gate_view(sample))
                 if a["allow_door"]:
                     result["door"] = ha_adapter.door_view(sample)
             else:
@@ -337,6 +352,7 @@ class Store:
         return (
             a
             and a["role"] == "admin"
+            and not (self.live and op in ("create", "edit"))
             and op
             in ("create", "edit", "issue", "cancel", "resend", "mail", "testmail")
             and db.execute(
@@ -345,7 +361,164 @@ class Store:
             ).fetchone()
         )
 
+    @property
+    def live(self):
+        return self.observer is not None and isinstance(self.observer.client, ha_adapter.GateClient)
+
+    def live_view(self, db, sample, user):
+        view = ha_adapter.gate_view(sample)
+        rev = ha_adapter.revision(sample)
+        row = db.execute("SELECT * FROM live_gate").fetchone()
+        pending = row["phase"] in ("reserved", "waiting", "uncertain")
+        view.update(
+            gate_control=bool(user["live_gate"]),
+            gate_revision=digest(json.dumps(rev)) if rev else None,
+            cooldown=pending or not rev or self.clock() < row["blocked_until"],
+            command_status=row["phase"] if pending or self.clock() < row["notice_until"] else "",
+        )
+        if view["command_status"] in ("confirmed", "observed") and rev != json.loads(row["baseline"]):
+            view["command_status"] = ""
+        if view["last_opened"] and row["stamp"] == view["last_opened"]:
+            view["last_operator"] = row["operator"]
+        return view
+
+    def check_live(self, db, user, op, version):
+        if not user["live_gate"] or not accounts.permits(user, op):
+            raise GateError(403, "Live gate permission required")
+        sample = self.observer.read()
+        state = self.live_view(db, sample, user)
+        self.check_action(db, op, state, user["id"])
+        if not version or version != state["gate_revision"]:
+            raise GateError(409, "Gate state changed. Check the gate again.")
+        return sample
+
+    def reserve(self, db, user, op, proof):
+        version = json.loads(proof["payload"]).get("gate_revision")
+        sample = self.check_live(db, user, op, version)
+        mode = (ha_adapter.gate_view(sample)["gate_mode"] if op == "close"
+                else "full" if op == "open_full" else "pedestrian")
+        job = secrets.token_hex(16)
+        db.execute("""UPDATE live_gate SET job=?, phase='reserved', actor=?, name=?,
+                      op=?, mode=?, started=?, baseline=?, prior=?, owned=0""",
+                   (job, user["id"], user["name"], op, mode, self.clock(),
+                    json.dumps(ha_adapter.revision(sample)), ha_adapter.gate_view(sample)["last_opened"]))
+        db.execute("DELETE FROM proofs WHERE op IN ('open_full','open_pedestrian','close')")
+        self.audit(db, op, "reserved " + mode, user["id"])
+        return {"_dispatch": job, "expires": proof["expires"]}
+
+    def dispatch(self, job, raw, expires):
+        # Reservation and proof consumption have committed. No network I/O in SQLite.
+        observer = self.observer
+        with observer.io:
+            ok = observer.refresh()
+            sample = observer.read()
+            with self.tx() as db:
+                row = db.execute("SELECT * FROM live_gate WHERE job=? AND phase='reserved'", (job,)).fetchone()
+                if not row:
+                    raise GateError(409, "Command no longer active")
+                op, actor, mode = row["op"], row["actor"], row["mode"]
+                try:
+                    user = self.session(db, raw)
+                    if user["id"] != actor or not user["live_gate"] or not accounts.permits(user, op):
+                        raise GateError(403, "Gate permission changed")
+                    now = self.clock()
+                    if (not ok or now >= expires or not 0 <= now - row["started"] < 5
+                            or ha_adapter.revision(sample) != json.loads(row["baseline"])):
+                        raise GateError(409, "Gate state changed or unavailable. Command cancelled.")
+                except GateError:
+                    db.execute("UPDATE live_gate SET phase='cancelled',notice_until=0")
+                    self.audit(db, op, "cancelled", actor)
+                    raise
+                db.execute("UPDATE live_gate SET phase='uncertain', started=?, prior=?",
+                           (now, ha_adapter.gate_view(sample)["last_opened"]))
+                self.audit(db, op, "dispatch " + mode, actor)
+            try:
+                observer.client.send(op, mode)
+                outcome = "accepted"
+            except Exception:
+                # A transport failure can occur after the motor has started.
+                outcome = "uncertain"
+            finally:
+                observer.read()  # wake confirmation even if the browser left
+            with self.tx() as db:
+                if outcome == "accepted":
+                    db.execute("UPDATE live_gate SET phase='waiting' WHERE job=?", (job,))
+                self.audit(db, op, outcome, actor)
+            return {"pending": True}
+
+    def confirm(self, sample):
+        """Run after each independent observer poll, even without a browser."""
+        with self.tx() as db:
+            row = db.execute("SELECT * FROM live_gate").fetchone()
+            now = self.clock()
+            # A timestamp automation can run just after the cover reaches open.
+            # Only match it to the same unchanged position, within the notice window.
+            if row["phase"] == "confirmed" and row["owned"] and now < row["notice_until"]:
+                rev = ha_adapter.revision(sample)
+                if rev and rev == json.loads(row["baseline"]):
+                    stamp = ha_adapter.gate_view(sample)["last_opened"]
+                    if self.attribute(db, row, stamp, now):
+                        self.audit(db, row["op"], "attributed", row["actor"])
+                        db.execute("UPDATE live_gate SET owned=0")
+                        return False
+                    return True
+                db.execute("UPDATE live_gate SET owned=0")
+            if row["phase"] not in ("reserved", "waiting", "uncertain"):
+                return False
+            age = now - row["started"]
+            op, actor = row["op"], row["actor"]
+            if not 0 <= age < 45:
+                db.execute("""UPDATE live_gate SET phase='timeout',blocked_until=?,notice_until=?""",
+                           (now + 10, now + 60))
+                self.audit(db, op, "unconfirmed_timeout", actor)
+                return False
+            if row["phase"] == "reserved" or not sample:
+                return True
+            rev = ha_adapter.revision(sample)
+            if not rev:
+                return True
+            base = json.loads(row["baseline"])
+            index = 0 if row["mode"] == "full" else 2
+            other = 2 - index
+            opening = op != "close"
+            expected = "open" if opening else "closed"
+            moving = "opening" if opening else "closing"
+            if (rev[other:other+2] != base[other:other+2] or
+                    rev[index+1] > base[index+1] and rev[index] not in (moving, expected)):
+                if row["phase"] != "uncertain":
+                    db.execute("UPDATE live_gate SET phase='uncertain'")
+                    self.audit(db, op, "conflicting_state", actor)
+                return True
+            if rev[index+1] <= base[index+1]:
+                return True
+            key = ha_adapter.FULL if index == 0 else ha_adapter.PED
+            owned = row["owned"] or sample.get(key + ".owned")
+            if owned:
+                db.execute("UPDATE live_gate SET owned=1")
+            if rev[index] != expected:
+                return True
+            stamp = ha_adapter.gate_view(sample)["last_opened"]
+            phase = "confirmed" if row["phase"] == "waiting" else "observed"
+            candidate = bool(opening and owned and phase == "confirmed")
+            attributed = candidate and self.attribute(db, row, stamp, now)
+            watch_helper = candidate and not attributed
+            db.execute("""UPDATE live_gate SET phase=?,blocked_until=?,notice_until=?,
+                          baseline=?,owned=?""",
+                       (phase, now + 3, now + 8, json.dumps(rev), watch_helper))
+            self.audit(db, op, phase + (" attributed" if attributed else ""), actor)
+            return watch_helper
+
+    @staticmethod
+    def attribute(db, row, stamp, now):
+        if (not stamp or stamp <= (row["prior"] or 0)
+                or not int(row["started"]) <= stamp <= now + 1):
+            return False
+        db.execute("UPDATE live_gate SET stamp=?, operator=?", (stamp, row["name"]))
+        return True
+
     def enforce_mode(self, op):
+        if self.live and op in ACTIONS:
+            return
         if self.observer is not None and op in ACTIONS | {"unlock_door", "door_test"}:
             raise GateError(403, "Home Assistant is read-only")
 
@@ -366,7 +539,11 @@ class Store:
                 if op in ACTIONS:
                     if not accounts.permits(a, op):
                         raise GateError(403, "Permission denied")
-                    self.check_action(db, op, self.state(db), a["id"])
+                    if self.live:
+                        self.check_live(db, a, op, data.get("gate_revision"))
+                        data = {"gate_revision": data["gate_revision"]}
+                    else:
+                        self.check_action(db, op, self.state(db), a["id"])
                 elif op == "unlock_door":
                     data = {"revision": self.door_ready(db, a)}
                 elif op not in (
@@ -497,7 +674,7 @@ class Store:
                 "_lifetime": db.execute("SELECT lifetime FROM policy").fetchone()[0],
             }
         if op in ACTIONS:
-            return self.command(db, u, op)
+            return self.command(db, u, op, proof)
         if op == "unlock_door":
             if self.door_ready(db, u) != data["revision"]:
                 raise GateError(409, "Door status changed. Try again.")
@@ -508,7 +685,10 @@ class Store:
             return {"pending": True}
         return self.manage(db, u, op, data)
 
-    def command(self, db, u, op):
+    def command(self, db, u, op, proof=None):
+        self.enforce_mode(op)
+        if self.live:
+            return self.reserve(db, u, op, proof)
         uid = u["id"]
         now = self.clock()
         if op in ACTIONS:
@@ -626,6 +806,11 @@ class Store:
                 "UPDATE accounts SET role=?,expires=?,permissions=?,enabled=? WHERE id=?",
                 (role, expires, ",".join(sorted(set(allowed))), d["enabled"], uid),
             )
+            if "live_gate" in d:
+                if not self.live or type(d["live_gate"]) is not bool:
+                    raise ValueError()
+                db.execute("UPDATE accounts SET live_gate=? WHERE id=?", (d["live_gate"], uid))
+                self.audit(db, "live_gate", ("enabled " if d["live_gate"] else "disabled ") + uid, actor)
             if "allow_door" in d:
                 if type(d["allow_door"]) is not bool:
                     raise ValueError()
@@ -699,6 +884,12 @@ class Store:
         return result
 
     def request(self, raw, pre, csrf, route, data):
+        result = self.authorize(raw, pre, csrf, route, data)
+        if "_dispatch" in result:
+            return self.dispatch(result["_dispatch"], raw, result["expires"])
+        return result
+
+    def authorize(self, raw, pre, csrf, route, data):
         with self.tx() as db:
             now = self.clock()
             public = route.startswith("/auth/")
@@ -763,7 +954,7 @@ class Store:
                         proof["challenge"], data.get("ticket", "")
                     ):
                         raise GateError(403, "Invalid command challenge")
-                    result = self.command(db, a, event)
+                    result = self.command(db, a, event, proof)
                 else:
                     if "ticket" in data:
                         raise GateError(403, "Verification expired. Try again.")
@@ -898,7 +1089,10 @@ class Handler(BaseHTTPRequestHandler):
             raise GateError(400, "Invalid request body")
 
     def gate_page(self, page):
-        if self.server.store.observer is not None:
+        if self.server.store.live:
+            page = (page.replace("Simulation only", "Live gate · Door read-only")
+                    .replace("SIMULATION", "LIVE GATE"))
+        elif self.server.store.observer is not None:
             page = (page.replace("Simulation only", "HA read-only")
                     .replace("SIMULATION", "HA READ-ONLY")
                     .replace(">Control gate</a>", ">View gate</a>"))

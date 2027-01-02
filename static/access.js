@@ -250,7 +250,7 @@ async function verifyAccess(
     };
     get("accountPanel")?.scrollTo(0, 0);
   }
-  function editor(p, u) {
+  function editor(p, u, data) {
     element(p, "h2", "Account settings");
     const name = u ? null : field(p, "Name", "text", "");
     const enabled = field(
@@ -303,9 +303,11 @@ async function verifyAccess(
         "checkbox",
         u ? u.allowed.includes(op) : op === "open_pedestrian",
       );
+    const live = data.live_mode && field(p, "Allow physical gate commands", "checkbox", !!u?.live_gate);
+    if (live) element(p, "p", "Only the selected gate operations will be enabled. Keep this off for observers.");
     element(p, "h2", "Front Door");
-    const door = field(p, "Allow front door unlock", "checkbox", !!u?.allow_door);
-    element(p, "p", "Every unlock requires a fresh passkey verification.");
+    const door = field(p, data.simulation ? "Allow front door unlock" : "Show front door status", "checkbox", !!u?.allow_door);
+    if (data.simulation) element(p, "p", "Every unlock requires a fresh passkey verification.");
     element(p, "h2", "Security");
     const verify = field(
       p,
@@ -326,6 +328,7 @@ async function verifyAccess(
         enabled: enabled.checked,
         role,
         verify_gate: verify.checked,
+        ...(live ? {live_gate: live.checked} : {}),
         allow_door: door.checked,
         expires: expires.value ? Date.parse(expires.value) / 1000 : null,
         allowed: Object.keys(permissions).filter((k) => permissions[k].checked),
@@ -459,7 +462,7 @@ async function verifyAccess(
       return;
     }
     const p = element(root, "section");
-    if (sub) editor(p, user);
+    if (sub) editor(p, user, data);
     if (page === "edit" || page === "me")
       keys(
         p,

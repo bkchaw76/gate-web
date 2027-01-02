@@ -264,6 +264,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 from unittest.mock import Mock
                 from ha_adapter import FULL, PED, LOCK, STATUS, OPENED
                 server.store.observer = Mock()
+                server.store.observer.health.return_value = {"state":"connected","latency_ms":20}
                 server.store.observer.read.return_value = {
                     FULL: "closed", PED: "open", LOCK: "locked", STATUS: "off",
                     OPENED: "2026-01-01 00:00:00",
@@ -281,6 +282,34 @@ with tempfile.TemporaryDirectory() as tmp:
                 page.locator("#statusBadge", has_text="CLOSED").wait_for()
                 assert page.locator("#btnOpen").is_disabled()
                 assert page.locator("#btnPedestrian").is_disabled()
+                # Run the browser flow against an isolated mock HA transport.
+                from ha_adapter import GateClient, Observer
+                client = GateClient("https://ha.invalid", "fake", "a"*32)
+                sample = {FULL:"closed", PED:"closed", LOCK:"locked", STATUS:"off",
+                          FULL+".changed":"1970-01-01T00:00:01Z",
+                          PED+".changed":"1970-01-01T00:00:01Z"}
+                client.snapshot = Mock(side_effect=lambda: sample.copy())
+                client.send = Mock()
+                server.store.observer = Observer(client)
+                server.store.observer.refresh()
+                page.goto(f"https://{server.host}/")
+                page.locator("#landing small", has_text="Live gate").wait_for()
+                assert page.locator("#unlock").is_disabled()
+                page.get_by_text("Control gate").click()
+                page.locator("#statusBadge", has_text="CLOSED").wait_for()
+                assert page.locator("#btnOpen").is_disabled()
+                with server.store.tx() as db:
+                    db.execute("UPDATE accounts SET live_gate=1 WHERE name=?", ("Resident " + name,))
+                page.locator("#btnPedestrian:enabled").click()
+                page.locator("#feedback", has_text="Waiting").wait_for()
+                client.send.assert_called_once_with("open_pedestrian", "pedestrian")
+                assert page.locator("#btnOpen").is_disabled()
+                sample.update({PED:"open", PED+".changed":"1970-01-02T00:00:00Z"})
+                server.store.observer.refresh()
+                server.store.confirm(server.store.observer.read())
+                page.locator("#feedback", has_text="confirmed").wait_for()
+                assert page.locator("#gateLeft").evaluate("el=>el.style.color") == "rgb(46, 74, 63)"
+                assert page.locator("#btnStop").is_disabled()
                 server.store.observer = None
                 assert not errors, errors
                 assert not external, external

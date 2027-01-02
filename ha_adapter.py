@@ -1,4 +1,4 @@
-"""Backend-only Home Assistant observer. No service or write routes."""
+"""Backend-only HA observer and opt-in gate cover client."""
 import http.client
 import json
 import logging
@@ -68,9 +68,59 @@ class HAReadClient:
                         or not isinstance(data.get("state"), str)):
                     raise ValueError("Invalid HA response")
                 result[entity] = data["state"]
+                if isinstance(self, GateClient) and entity in (FULL, PED):
+                    result[entity + ".changed"] = data.get("last_changed")
+                    context = data.get("context") or {}
+                    result[entity + ".owned"] = context.get("user_id") == self.user_id
         finally:
             conn.close()
         return result
+
+
+class GateClient(HAReadClient):
+    """Only explicit cover operations. Never retry a POST, even on timeout."""
+    def __init__(self, origin, token, user_id):
+        super().__init__(origin, token)
+        if not re.fullmatch("[0-9a-f]{32}", user_id):
+            raise ValueError("Dedicated HA user ID required")
+        self.user_id = user_id
+
+    def send(self, op, mode):
+        service, entity = {
+            ("open_full", "full"): ("open_cover", FULL),
+            ("open_pedestrian", "pedestrian"): ("open_cover", PED),
+            ("close", "full"): ("close_cover", FULL),
+            ("close", "pedestrian"): ("close_cover", PED),
+        }[op, mode]
+        target = urlsplit(self._origin)
+        conn = http.client.HTTPSConnection(target.hostname, target.port,
+                                            context=self._tls, timeout=2)
+        try:
+            conn.request("POST", "/api/services/cover/" + service,
+                         json.dumps({"entity_id": entity}),
+                         {"Authorization": "Bearer " + self._token,
+                          "Content-Type": "application/json"})
+            with conn.getresponse() as response:
+                if response.status != 200:
+                    raise HAReadError("service rejected")
+                # Service responses can include unrelated changed states.
+                # Only a later independent GET can confirm the position.
+        finally:
+            conn.close()
+
+
+def revision(sample):
+    """Bind verification to both cover transitions, including open-close cycles."""
+    parts = []
+    for key in (FULL, PED):
+        try:
+            changed = datetime.fromisoformat(sample[key + ".changed"])
+            if changed.utcoffset() is None or sample[key] not in COVERS:
+                return None
+            parts.extend([sample[key], changed.timestamp()])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
+    return parts
 
 
 def gate_view(sample):
@@ -107,6 +157,8 @@ class Observer:
         self._latest = (0, {})
         self._health = ("connecting", None)
         self._wake = threading.Event()
+        self.io = threading.Lock()
+        self.on_sample = None
 
     def read(self):
         self._wake.set()
@@ -141,8 +193,18 @@ class Observer:
         delay = 2
         while self._wake.wait():
             self._wake.clear()
-            ok = self.refresh()
-            delay = 2 if ok else min(delay * 2, 30)
+            pending = False
+            with self.io:
+                ok = self.refresh()
+                if self.on_sample:
+                    try:
+                        pending = self.on_sample(self._latest[1])
+                        if pending:
+                            self._wake.set()
+                    except Exception:
+                        logging.error("Gate confirmation unavailable")
+                        self._wake.set()
+            delay = 2 if ok or pending else min(delay * 2, 30)
             time.sleep(delay)
 
 
@@ -150,10 +212,16 @@ def configured_observer(env):
     mode = env.get("GATE_MODE", "simulation")
     if "HA_TOKEN" in env:
         raise ValueError("Inline tokens forbidden")
+    if mode != "ha_gate" and env.get("HA_GATE_USER_ID"):
+        raise ValueError("Unexpected gate configuration")
     if mode == "simulation":
         return None
-    if mode != "ha_readonly" or env.get("HA_TOKEN_FILE") != "/run/secrets/ha_token":
+    if mode not in ("ha_readonly", "ha_gate") or env.get("HA_TOKEN_FILE") != "/run/secrets/ha_token":
         raise ValueError("Invalid mode or secret path")
     with Path(env["HA_TOKEN_FILE"]).open("r", encoding="ascii") as secret:
         token = secret.read(8194).removesuffix("\n")
+    if mode == "ha_gate":
+        if env["HA_ORIGIN"] != "https://home.jdemak.com":
+            raise ValueError("Unexpected live HA host")
+        return Observer(GateClient(env["HA_ORIGIN"], token, env["HA_GATE_USER_ID"]))
     return Observer(HAReadClient(env["HA_ORIGIN"], token))

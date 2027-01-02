@@ -590,3 +590,194 @@ class SecurityRegression(unittest.TestCase):
                 self.assertEqual(self.store.snapshot(self.raw)["door"]["message"], outcome)
             if outcome != "failure":
                 self.deny(409, self.call, "begin", dict(op="unlock_door"))
+
+
+class PhysicalGateTests(unittest.TestCase):
+    """Use the existing account/session fixtures. No physical transport."""
+    setUp = SecurityRegression.setUp
+    public = SecurityRegression.public
+    register = SecurityRegression.register
+    login = SecurityRegression.login
+    call = SecurityRegression.call
+    cred = SecurityRegression.cred
+    run_op = SecurityRegression.run_op
+    deny = SecurityRegression.deny
+
+    def configure(self, enable=True, verify=False):
+        import ha_adapter as ha
+        self.ha = ha
+        self.now = self.store.clock()
+        self.sample = {ha.FULL: "closed", ha.PED: "closed",
+                       ha.FULL+".changed": "1970-01-01T00:00:00+00:00",
+                       ha.PED+".changed": "1970-01-01T00:00:00+00:00",
+                       ha.OPENED: "1970-01-01 09:00:00"}
+        client = ha.GateClient("https://ha.invalid", "dummy", "a"*32)
+        client.snapshot = Mock(side_effect=lambda: self.sample.copy())
+        client.send = Mock()
+        self.client = client
+        self.observer = ha.Observer(client, lambda: self.now)
+        keys = self.store.keys
+        self.store = Store(self.store.path, lambda: self.now, self.observer)
+        self.store.keys = keys
+        self.observer.refresh()
+        if enable:
+            self.run_op("edit", uid=self.uid, role="admin", enabled=True,
+                        live_gate=True, verify_gate=verify, allow_door=True,
+                        allowed=["open_full","open_pedestrian","close"])
+            self.raw = self.login(b"one", self.uid)
+
+    def begin(self, op):
+        return self.call("begin", dict(op=op, gate_revision=self.store.snapshot(self.raw)["gate_revision"]))
+
+    def step(self, key, state, owned=False):
+        from datetime import datetime, timezone
+        self.now += 1
+        self.sample[key] = state
+        self.sample[key+".changed"] = datetime.fromtimestamp(self.now, timezone.utc).isoformat()
+        self.sample[key+".owned"] = owned
+        if state == "open":
+            self.sample[self.ha.OPENED] = datetime.fromtimestamp(self.now, self.ha.SG).strftime("%Y-%m-%d %H:%M:%S")
+        self.observer.refresh()
+        self.observer.on_sample(self.observer.read())
+        return self.store.snapshot(self.raw)
+
+    def test_default_denial_and_door(self):
+        self.configure(False)
+        self.deny(403, self.begin, "open_full")
+        self.assertFalse(self.store.snapshot(self.raw)["gate_control"])
+        self.client.send.assert_not_called()
+
+    def test_allowlist_and_verification(self):
+        self.configure(verify=True)
+        for op in ("unlock_door", "door_test", "stop"):
+            self.deny(403, self.call, "begin", {"op":op})
+        self.deny(409, self.call, "begin", {"op":"open_full"})
+        self.assertIn("options", self.begin("open_full"))
+        self.deny(403, self.call, "finish", {"ticket":"fake"})
+        self.client.send.assert_not_called()
+        self.begin("open_full")
+        self.call("finish", self.cred(b"one"))
+        self.client.send.assert_called_once_with("open_full", "full")
+        self.assertEqual(self.store.snapshot(self.raw)["state"],"closed")
+        self.assertTrue(self.step(self.ha.FULL,"opening",True)["cooldown"])
+        result = self.step(self.ha.FULL,"open")
+        self.assertEqual(result["command_status"],"confirmed")
+        self.assertEqual(result["last_operator"],"Owner")
+
+    def test_pedestrian_close_preserves_attribution(self):
+        self.configure()
+        ticket = self.begin("open_pedestrian")
+        self.call("finish",ticket)
+        self.deny(403,self.call,"finish",ticket)
+        self.deny(409,self.begin,"open_full")
+        self.client.send.assert_called_once_with("open_pedestrian","pedestrian")
+        self.step(self.ha.PED,"open",True)
+        self.deny(409,self.begin,"close")
+        self.now += 4
+        self.call("finish", self.begin("close"))
+        self.client.send.assert_called_with("close","pedestrian")
+        view = self.step(self.ha.PED,"closed")
+        self.assertEqual(view["last_operator"],"Owner")
+        self.assertEqual(view["command_status"],"confirmed")
+        self.assertEqual(self.step(self.ha.FULL,"open")["last_operator"],"External control")
+
+    def test_change_after_begin_and_revocation(self):
+        self.configure()
+        ticket = self.begin("open_full")
+        self.sample[self.ha.PED] = "open"
+        self.deny(409,self.call,"finish",ticket)
+        ticket = self.begin("close")
+        with self.store.tx() as db:
+            db.execute("UPDATE accounts SET permissions='open_full'")
+        self.deny(403,self.call,"finish",ticket)
+        self.client.send.assert_not_called()
+
+    def test_stale_and_ambiguous(self):
+        self.configure()
+        self.now += 7
+        self.deny(409,self.begin,"open_full")
+        self.sample.update({self.ha.FULL:"open", self.ha.PED:"open"})
+        self.observer.refresh()
+        self.deny(409,self.begin,"close")
+        self.client.send.assert_not_called()
+
+    def test_uncertain_restart_and_timeout(self):
+        self.configure()
+        self.client.send.side_effect = TimeoutError()
+        self.call("finish",self.begin("open_full"))
+        self.store = Store(self.store.path, lambda: self.now, self.observer)
+        self.deny(409,self.begin,"open_full")
+        self.assertEqual(self.store.snapshot(self.raw)["command_status"],"uncertain")
+        self.now += 46
+        self.observer.on_sample({})
+        self.observer.refresh()
+        self.assertEqual(self.store.snapshot(self.raw)["command_status"],"timeout")
+        self.deny(409,self.begin,"open_full")
+        self.client.send.assert_called_once()
+        with self.store.tx() as db:
+            row = db.execute("SELECT actor,result FROM audit ORDER BY id DESC LIMIT 4").fetchall()
+            self.assertIn((self.uid,"unconfirmed_timeout"),list(map(tuple,row)))
+
+    def test_preflight_fails_closed(self):
+        self.configure()
+        ticket = self.begin("open_full")
+        self.client.snapshot.side_effect = TimeoutError()
+        self.deny(409,self.call,"finish",ticket)
+        self.client.send.assert_not_called()
+
+    def test_two_sessions_only_one_dispatch(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        self.configure()
+        other = self.login(b"one", self.uid)
+        ticket = self.begin("open_full")
+        second = self.call("begin", dict(op="open_pedestrian",
+            gate_revision=self.store.snapshot(other)["gate_revision"]), other)
+        barrier = Barrier(2)
+
+        def finish(raw, proof):
+            barrier.wait(timeout=5)
+            try:
+                return self.call("finish",proof,raw)["pending"]
+            except GateError as e:
+                self.assertIn(e.status,(403,409))
+                return False
+
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(finish,[self.raw,other],[ticket,second]))
+        self.assertEqual(sum(results),1)
+        self.client.send.assert_called_once()
+
+    def test_full_close_and_unattributed_open(self):
+        self.configure()
+        self.call("finish",self.begin("open_full"))
+        view = self.step(self.ha.FULL,"open")
+        self.assertEqual(view["last_operator"],"External control")
+        self.now += 4
+        self.call("finish",self.begin("close"))
+        self.client.send.assert_called_with("close","full")
+        self.assertEqual(self.step(self.ha.FULL,"closed")["command_status"],"confirmed")
+
+    def test_csrf_and_movement_during_verification(self):
+        self.configure()
+        ticket = self.begin("open_full")
+        self.deny(403,self.store.request,self.raw,"","a"*64,"/api/finish",ticket)
+        self.step(self.ha.PED,"open")
+        self.step(self.ha.PED,"closed")
+        self.deny(409,self.call,"finish",ticket)
+        self.client.send.assert_not_called()
+
+    def test_delayed_helper_and_external_reopen(self):
+        self.configure()
+        self.call("finish",self.begin("open_full"))
+        self.now += 1
+        self.sample.update({self.ha.FULL:"open",
+                            self.ha.FULL+".changed":"1970-01-01T02:46:41Z",
+                            self.ha.FULL+".owned":True})
+        self.assertTrue(self.store.confirm(self.sample))
+        self.sample[self.ha.OPENED] = "1970-01-01 10:46:41"
+        self.assertFalse(self.store.confirm(self.sample))
+        self.observer.refresh()
+        self.assertEqual(self.store.snapshot(self.raw)["last_operator"],"Owner")
+        self.step(self.ha.FULL,"closed")
+        self.assertEqual(self.step(self.ha.FULL,"open")["last_operator"],"External control")

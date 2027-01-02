@@ -22,7 +22,13 @@ class ObserverTests(unittest.TestCase):
                      HA_TOKEN_FILE="/run/secrets/ha_token")
         with patch.object(Path, "open", mock_open(read_data="dummy\n")):
             self.assertIsInstance(ha.configured_observer(valid), ha.Observer)
-            for bad in (dict(HA_TOKEN="inline"), dict(GATE_MODE="simulation"),
+            enabled = valid | dict(GATE_MODE="ha_gate", HA_GATE_USER_ID="b"*32,
+                                   HA_ORIGIN="https://home.jdemak.com")
+            self.assertIsInstance(ha.configured_observer(enabled).client, ha.GateClient)
+            with self.assertRaises(ValueError):
+                ha.configured_observer(enabled | {"HA_GATE_USER_ID":""})
+            self.assertIsNone(ha.configured_observer(valid | {"GATE_MODE":"simulation"}))
+            for bad in (dict(HA_TOKEN="inline"), dict(GATE_MODE="ha_gate", HA_GATE_USER_ID="invalid"),
                         dict(GATE_MODE="live"), dict(HA_TOKEN_FILE="/etc/passwd"),
                         dict(HA_ORIGIN="http://ha.invalid"), dict(HA_ORIGIN="https://a@b"),
                         dict(HA_ORIGIN="https://ha.invalid/api/services")):
@@ -105,6 +111,13 @@ class ObserverTests(unittest.TestCase):
             def log_message(self, *args):
                 pass
 
+            def do_POST(self):
+                data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                calls.append((self.path, self.headers.get("Authorization"), data))
+                self.send_response(self.server.status)
+                self.send_header("Location", "/forbidden")
+                self.end_headers()
+
             def do_GET(self):
                 calls.append((self.path, self.headers.get("Authorization")))
                 key = self.path.split("/")[-1]
@@ -113,7 +126,9 @@ class ObserverTests(unittest.TestCase):
                 self.end_headers()
                 if self.server.status == 200:
                     self.wfile.write(json.dumps(dict(entity_id=key, state=SAMPLE[key],
-                                                     attributes={"private":"discard"})).encode())
+                                                     attributes={"private":"discard"},
+                                                     last_changed="2026-01-01T00:00:00+00:00",
+                                                     context={"user_id":"b"*32})).encode())
 
         with tempfile.TemporaryDirectory() as tmp:
             cert, key = Path(tmp)/"cert", Path(tmp)/"key"
@@ -144,6 +159,29 @@ class ObserverTests(unittest.TestCase):
                     self.assertEqual(len(calls), 10)
                     server.status = 200
                     self.assertTrue(observer.refresh())
+                    live = ha.GateClient(f"https://127.0.0.1:{server.server_port}", "dummy", "b"*32)
+                    live._tls.load_verify_locations(cert)
+                    snapshot = live.snapshot()
+                    self.assertTrue(snapshot[ha.PED+".owned"])
+                    self.assertIsNotNone(ha.revision(snapshot))
+                    calls.clear()
+                    for op, mode, entity, service in (
+                        ("open_full","full",ha.FULL,"open_cover"),
+                        ("open_pedestrian","pedestrian",ha.PED,"open_cover"),
+                        ("close","full",ha.FULL,"close_cover"),
+                        ("close","pedestrian",ha.PED,"close_cover"),
+                    ):
+                        live.send(op, mode)
+                        self.assertEqual(calls[-1],("/api/services/cover/"+service,
+                                                    "Bearer dummy",{"entity_id":entity}))
+                    for op in ("unlock_door","stop","toggle","open_cover"):
+                        with self.assertRaises(KeyError):
+                            live.send(op,"full")
+                    for status in (302,403,500):
+                        server.status = status
+                        with self.assertRaises(ha.HAReadError):
+                            live.send("close","full")
+                    self.assertEqual(len(calls),7)
                 finally:
                     server.shutdown()
                     thread.join()

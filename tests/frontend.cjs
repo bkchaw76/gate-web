@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const fs=require('node:fs');
-const ids=['gateName','gateLocation','profile','btnOpen','btnPedestrian','btnClose','btnStop','statusBadge','hingeLeft','hingeRight','gateLeft','gateRight','lastOpenedLabel','connDot','connText','feedback','logout'];
+const ids=['haQuality','haText','haDot','gateName','gateLocation','profile','btnOpen','btnPedestrian','btnClose','btnStop','statusBadge','hingeLeft','hingeRight','gateLeft','gateRight','lastOpenedLabel','connDot','connText','feedback','logout'];
 const elems=Object.fromEntries(ids.map(id=>[id,{disabled:true,style:{},dataset:{},classList:{add(){},remove(){}},getBoundingClientRect(){},addEventListener(){}}]));
 let state={allowed:['open_full','open_pedestrian','close'],state:'closed',gate_mode:'full',cooldown:false,csrf:'test',simulation:true}, requests=[], error=false;
 const context=vm.createContext({document:{body:{classList:{add(){},remove(){},contains(){return false}}},getElementById:id=>elems[id]},window:{addEventListener(){}},navigator:{},location:{replace(){}},performance,AbortSignal,AbortController,setTimeout,clearTimeout,setInterval,clearInterval,console,
@@ -29,6 +29,12 @@ for (const [state,mode,label] of [['closed','full','Closed'],['open','full','Ful
  await run('command("close")');assert.equal(elems.statusBadge.textContent,'CLOSING');
  state={...state,state:'closed'};await run('poll()');assert.equal(elems.lastOpenedLabel.textContent,openingLabel);
  await run('command("open_pedestrian")');assert.equal(elems.hingeLeft.style.transform,'rotateY(0deg)');assert.equal(elems.hingeRight.style.transform,'rotateY(-85deg)');
+ assert.equal(elems.gateLeft.style.color,'#2e4a3f');
+ state={...state,simulation:false,live_mode:true,gate_control:true,gate_revision:'a',ha_connection:{state:'connected',latency_ms:18},state:'open'};
+ await run('poll()');assert.equal(elems.btnClose.disabled,false);assert.equal(elems.gateLeft.style.color,'#2e4a3f');assert.equal(elems.gateRight.style.color,'#ef4444');
+ state.cooldown=true;state.command_status='waiting';await run('poll()');assert.equal(elems.btnClose.disabled,true);assert.match(elems.feedback.textContent,/Waiting/);
+ state.cooldown=false;state.gate_control=false;await run('poll()');assert.equal(elems.btnClose.disabled,true);
+ state.gate_control=true;state.ha_connection.state='disconnected';await run('poll()');assert.equal(elems.btnClose.disabled,true);
  error=true;await run('poll()');assert.equal(elems.statusBadge.textContent,'UNKNOWN');assert.ok(['btnOpen','btnPedestrian','btnClose'].every(id=>elems[id].disabled));
  assert.ok(requests.every(([path])=>path.startsWith('/api/')));
  console.log('Frontend state, explicit actions, CSRF, animation transforms, offline rejection: PASS');
